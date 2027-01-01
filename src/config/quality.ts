@@ -12,6 +12,7 @@ export interface QualityPreset {
   petalCount: number;
 }
 
+
 export const QUALITY_PRESETS: Record<QualityLevel, QualityPreset> = {
   low: {
     level: 'low',
