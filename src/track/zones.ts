@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { BARRIER_HALF_WIDTH, TrackSpline, getZoneAtProgress } from './spline';
 import { buildShibuyaCity } from './shibuyaCity';
 import { buildMountFuji, buildSakuraTrees, buildTerrainAndWater } from './natureLandmarks';
-// This is test comment
+
 export interface ScenerySystem {
   group: THREE.Group;
   startLightMaterials: THREE.MeshStandardMaterial[];
