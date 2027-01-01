@@ -117,13 +117,6 @@ async function main(): Promise<void> {
 
   const postProcess = new PostProcessPipeline(renderer, scene, camera, window.innerWidth, window.innerHeight);
 
-  // 2 recycled warm streetlamp PointLights tracking nearest lamps to player
-  const lampPointLights = [
-    new THREE.PointLight(0xffa94d, 20, 26, 1.5),
-    new THREE.PointLight(0xffa94d, 20, 26, 1.5),
-  ];
-  lampPointLights.forEach((pl) => scene.add(pl));
-
   const hud = new RaceHUD(hudRoot, spline);
   hud.setVisible(false);
 
@@ -431,31 +424,6 @@ async function main(): Promise<void> {
       tireMarks.updateSmoke(dt, camera.position);
     }
     shadowCtrl.update(playerState.position);
-
-    // Update 2 nearest warm streetlamp point lights
-    const lampPositions = scenery.lampLightPositions;
-    if (lampPositions.length >= 2) {
-      let idx1 = -1;
-      let idx2 = -1;
-      let d1 = Infinity;
-      let d2 = Infinity;
-      for (let i = 0; i < lampPositions.length; i++) {
-        const d = lampPositions[i].distanceToSquared(playerState.position);
-        if (d < d1) {
-          d2 = d1;
-          idx2 = idx1;
-          d1 = d;
-          idx1 = i;
-        } else if (d < d2) {
-          d2 = d;
-          idx2 = i;
-        }
-      }
-      lampPointLights[0].intensity = idx1 >= 0 && d1 < 55 * 55 ? 22 : 0;
-      if (idx1 >= 0) lampPointLights[0].position.copy(lampPositions[idx1]);
-      lampPointLights[1].intensity = idx2 >= 0 && d2 < 55 * 55 ? 22 : 0;
-      if (idx2 >= 0) lampPointLights[1].position.copy(lampPositions[idx2]);
-    }
 
     // Audio
     soundEngine.updateDriving(

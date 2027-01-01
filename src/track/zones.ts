@@ -6,7 +6,6 @@ import { buildMountFuji, buildSakuraTrees, buildTerrainAndWater } from './nature
 export interface ScenerySystem {
   group: THREE.Group;
   startLightMaterials: THREE.MeshStandardMaterial[];
-  lampLightPositions: THREE.Vector3[];
   update(dt: number, playerPos: THREE.Vector3, lapProgress: number): void;
   setPetalCount(count: number): void;
 }
@@ -104,23 +103,6 @@ function createVendingTexture(accentHex: string): THREE.CanvasTexture {
   ctx.fillStyle = '#1e293b';
   ctx.fillRect(18, 210, 92, 28);
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-function createLampPoolTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
-  grad.addColorStop(0, 'rgba(255, 198, 115, 0.58)');
-  grad.addColorStop(0.35, 'rgba(255, 162, 72, 0.28)');
-  grad.addColorStop(0.7, 'rgba(255, 130, 50, 0.08)');
-  grad.addColorStop(1, 'rgba(255, 120, 40, 0.0)');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -356,14 +338,15 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     }
   }
 
-  // 5. Instanced Streetlamps + Warm Road Light Pools
-  const lampLightPositions: THREE.Vector3[] = [];
+  // 5. Instanced Streetlamps (turned off for daytime)
   if (streetLampTransforms.length > 0) {
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.3 });
     const bulbMat = new THREE.MeshStandardMaterial({
-      color: 0xfff7ed,
-      emissive: 0xffb347,
-      emissiveIntensity: 4.2,
+      color: 0xcbd5e1,
+      emissive: 0x000000,
+      emissiveIntensity: 0.0,
+      roughness: 0.18,
+      metalness: 0.35,
     });
     const poleGeo = new THREE.CylinderGeometry(0.09, 0.13, 6.2, 8);
     const armGeo = new THREE.BoxGeometry(1.8, 0.12, 0.12);
@@ -375,18 +358,6 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     poles.castShadow = true;
     poles.receiveShadow = true;
     arms.castShadow = true;
-
-    const poolGeo = new THREE.PlaneGeometry(11.5, 11.5);
-    poolGeo.rotateX(-Math.PI / 2);
-    const poolMat = new THREE.MeshBasicMaterial({
-      map: createLampPoolTexture(),
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-    });
-    const pools = new THREE.InstancedMesh(poolGeo, poolMat, streetLampTransforms.length);
 
     streetLampTransforms.forEach((l, idx) => {
       dummy.position.set(l.pos.x, 3.1, l.pos.z);
@@ -406,21 +377,11 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
       dummy.position.set(bx, 5.98, bz);
       dummy.updateMatrix();
       bulbs.setMatrixAt(idx, dummy.matrix);
-
-      // Record bulb overhead world pos for pooled dynamic point lights
-      lampLightPositions.push(new THREE.Vector3(bx, 5.6, bz));
-
-      // Warm pool of light on the road surface directly below lamp head
-      dummy.position.set(bx, 0.015, bz);
-      dummy.rotation.set(0, 0, 0);
-      dummy.updateMatrix();
-      pools.setMatrixAt(idx, dummy.matrix);
     });
     poles.instanceMatrix.needsUpdate = true;
     arms.instanceMatrix.needsUpdate = true;
     bulbs.instanceMatrix.needsUpdate = true;
-    pools.instanceMatrix.needsUpdate = true;
-    group.add(poles, arms, bulbs, pools);
+    group.add(poles, arms, bulbs);
   }
 
   // 6. Instanced Utility Poles + Catenary Power Lines
@@ -733,7 +694,6 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
   return {
     group,
     startLightMaterials,
-    lampLightPositions,
     setPetalCount(count: number) {
       activePetals = Math.min(maxPetals, Math.max(0, count));
       petalMesh.count = activePetals;
