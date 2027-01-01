@@ -13,12 +13,20 @@ export interface CarInput {
   drift: boolean;
 }
 
+export interface CarDimensions {
+  halfWidth: number;
+  halfLength: number;
+  wheelRadius: number;
+}
+
 export interface CarState {
   position: THREE.Vector3;
   heading: number; // radians, 0 = +Z, +PI/2 = +X
   velocity: THREE.Vector3;
   speed: number; // signed forward speed (m/s)
   steerAngle: number; // visual front wheel angle (radians)
+  smoothedSteer: number; // damped steering input (-1..1)
+  sharpTurnTimer: number; // tracks sustained sharp turns for auto-drift
   wheelSpin: number; // cumulative wheel rotation (radians)
   bodyRoll: number; // radians
   bodyPitch: number; // radians
@@ -28,6 +36,7 @@ export interface CarState {
   trackIndexHint: number;
   lapProgress: number; // 0..1 along circuit
   wallHitTimer: number; // >0 briefly after barrier impact
+  dimensions: CarDimensions;
 }
 
 export interface TrackSample {

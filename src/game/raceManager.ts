@@ -20,6 +20,7 @@ export interface RacerProgress {
 export interface RaceSnapshot {
   phase: GamePhase;
   countdownStep: number; // 3, 2, 1, 0 (GO)
+  countdownProgress: number; // 0..1 across pre-race cinematic
   playerLap: number;
   playerPosition: number; // 1..4
   totalRacers: number;
@@ -97,9 +98,11 @@ export class RaceManager {
     this.toastTimer = 0;
   }
 
+  static readonly COUNTDOWN_DURATION = 4.2;
+
   startCountdown(): void {
     this.phase = 'countdown';
-    this.countdownTimer = 3.2;
+    this.countdownTimer = RaceManager.COUNTDOWN_DURATION;
     this.lastCountdownBeep = -1;
   }
 
@@ -118,7 +121,7 @@ export class RaceManager {
 
     if (this.phase === 'countdown') {
       this.countdownTimer -= dt;
-      const step = Math.ceil(this.countdownTimer);
+      const step = Math.ceil((this.countdownTimer / RaceManager.COUNTDOWN_DURATION) * 3);
       if (step !== this.lastCountdownBeep && step >= 1 && step <= 3) {
         this.lastCountdownBeep = step;
         callbacks.onCountdownBeep?.(false);
@@ -127,7 +130,7 @@ export class RaceManager {
         this.phase = 'racing';
         this.lastCountdownBeep = 0;
         this.toastText = 'GO!';
-        this.toastTimer = 1.2;
+        this.toastTimer = 1.25;
         callbacks.onCountdownBeep?.(true);
       }
       return;
@@ -212,7 +215,13 @@ export class RaceManager {
     return {
       phase: this.phase,
       countdownStep:
-        this.phase === 'countdown' ? Math.max(1, Math.min(3, Math.ceil(this.countdownTimer))) : 0,
+        this.phase === 'countdown'
+          ? Math.max(1, Math.min(3, Math.ceil((this.countdownTimer / RaceManager.COUNTDOWN_DURATION) * 3)))
+          : 0,
+      countdownProgress:
+        this.phase === 'countdown'
+          ? Math.max(0, Math.min(1, 1 - this.countdownTimer / RaceManager.COUNTDOWN_DURATION))
+          : 1,
       playerLap: player ? Math.min(TOTAL_LAPS, player.lap) : 1,
       playerPosition: playerIdx >= 0 ? playerIdx + 1 : 1,
       totalRacers: this.racers.length || 4,

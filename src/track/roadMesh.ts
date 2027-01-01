@@ -132,9 +132,10 @@ export function buildRoadMesh(spline: TrackSpline): RoadBuildResult {
 
   const roadMaterial = new THREE.MeshStandardMaterial({
     map,
-    roughness: 0.72,
-    metalness: 0.05,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.84,
+    metalness: 0.03,
+    envMapIntensity: 0.45,
+    normalScale: new THREE.Vector2(0.95, 0.95),
   });
 
   // Load CC0 Poly Haven asphalt PBR textures asynchronously and composite markings cleanly
@@ -144,7 +145,7 @@ export function buildRoadMesh(spline: TrackSpline): RoadBuildResult {
     const ctx = roadCanvas.getContext('2d')!;
     ctx.drawImage(img, 0, 0, roadCanvas.width, roadCanvas.height);
     // Darken for rich wet after-rain asphalt contrast, then paint crisp road lines on top
-    ctx.fillStyle = 'rgba(10, 12, 18, 0.56)';
+    ctx.fillStyle = 'rgba(10, 12, 18, 0.62)';
     ctx.fillRect(0, 0, roadCanvas.width, roadCanvas.height);
     paintRoadLines(ctx, roadCanvas.width, roadCanvas.height);
     map.needsUpdate = true;
@@ -164,7 +165,7 @@ export function buildRoadMesh(spline: TrackSpline): RoadBuildResult {
     rough.wrapT = THREE.RepeatWrapping;
     rough.anisotropy = 4;
     roadMaterial.roughnessMap = rough;
-    roadMaterial.roughness = 0.78;
+    roadMaterial.roughness = 0.88;
     roadMaterial.needsUpdate = true;
   });
 

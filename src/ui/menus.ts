@@ -55,6 +55,13 @@ export class RaceMenus {
 
       <!-- Countdown Overlay -->
       <div id="countdown-overlay" class="countdown-banner" style="display:none;">
+        <div class="start-lights-bar">
+          <span class="signal-light" data-idx="0"></span>
+          <span class="signal-light" data-idx="1"></span>
+          <span class="signal-light" data-idx="2"></span>
+          <span class="signal-light" data-idx="3"></span>
+          <span class="signal-light" data-idx="4"></span>
+        </div>
         <span id="countdown-text">3</span>
       </div>
 
@@ -131,9 +138,22 @@ export class RaceMenus {
 
     if (snap.phase === 'countdown') {
       this.countdownOverlay.style.display = 'flex';
-      this.root.querySelector('#countdown-text')!.textContent = String(snap.countdownStep);
+      const cdText = this.root.querySelector<HTMLElement>('#countdown-text')!;
+      cdText.textContent = String(snap.countdownStep);
+      const subStep = (snap.countdownProgress * 3) % 1;
+      const scale = 1.35 - subStep * 0.35;
+      cdText.style.transform = `scale(${scale.toFixed(3)})`;
+
+      // F1-style 5 red lights lighting sequentially (3->2 lights, 2->4 lights, 1->5 lights)
+      const litCount = snap.countdownStep === 3 ? 2 : snap.countdownStep === 2 ? 4 : 5;
+      this.countdownOverlay.querySelectorAll<HTMLElement>('.signal-light').forEach((el, idx) => {
+        el.classList.toggle('lit', idx < litCount);
+      });
     } else {
       this.countdownOverlay.style.display = 'none';
+      this.countdownOverlay.querySelectorAll<HTMLElement>('.signal-light').forEach((el) => {
+        el.classList.remove('lit');
+      });
     }
 
     if (snap.phase === 'finished') {
