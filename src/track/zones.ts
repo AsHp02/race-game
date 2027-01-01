@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { BARRIER_HALF_WIDTH, TrackSpline, getZoneAtProgress } from './spline';
+import { buildShibuyaCity } from './shibuyaCity';
+import { buildMountFuji, buildSakuraTrees, buildTerrainAndWater } from './natureLandmarks';
 
 export interface ScenerySystem {
   group: THREE.Group;
   startLightMaterials: THREE.MeshStandardMaterial[];
+  lampLightPositions: THREE.Vector3[];
   update(dt: number, playerPos: THREE.Vector3, lapProgress: number): void;
   setPetalCount(count: number): void;
 }
@@ -19,54 +22,6 @@ function createSeededRandom(seed: number): () => number {
 function isClearOfTrack(pos: THREE.Vector3, spline: TrackSpline, minClearance: number): boolean {
   const nearest = spline.findNearest(pos);
   return nearest.distanceSq >= minClearance * minClearance;
-}
-
-function createBuildingFacadeTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = '#151824';
-  ctx.fillRect(0, 0, 256, 512);
-
-  const rand = createSeededRandom(42);
-  const cols = 6;
-  const rows = 14;
-  const padX = 10;
-  const padY = 10;
-  const cellW = (256 - padX * 2) / cols;
-  const cellH = (512 - padY * 2) / rows;
-
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const lit = rand();
-      const x = padX + c * cellW + 4;
-      const y = padY + r * cellH + 5;
-      const w = cellW - 8;
-      const h = cellH - 10;
-      if (lit > 0.62) {
-        const huePick = rand();
-        ctx.fillStyle =
-          huePick > 0.72
-            ? '#38bdf8'
-            : huePick > 0.45
-              ? '#fde68a'
-              : huePick > 0.22
-                ? '#fb923c'
-                : '#f472b6';
-      } else {
-        ctx.fillStyle = '#1e2433';
-      }
-      ctx.fillRect(x, y, w, h);
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  return tex;
 }
 
 function createNeonSignTexture(
@@ -154,6 +109,23 @@ function createVendingTexture(accentHex: string): THREE.CanvasTexture {
   return tex;
 }
 
+function createLampPoolTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  grad.addColorStop(0, 'rgba(255, 198, 115, 0.58)');
+  grad.addColorStop(0.35, 'rgba(255, 162, 72, 0.28)');
+  grad.addColorStop(0.7, 'rgba(255, 130, 50, 0.08)');
+  grad.addColorStop(1, 'rgba(255, 120, 40, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createChevronTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 128;
@@ -173,136 +145,43 @@ function createChevronTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createMountFuji(): THREE.Mesh {
-  const radialSegs = 72;
-  const heightSegs = 32;
-  const baseRadius = 245;
-  const peakHeight = 185;
-
-  const geo = new THREE.ConeGeometry(baseRadius, peakHeight, radialSegs, heightSegs, true);
-  geo.translate(0, peakHeight * 0.5, 0);
-
-  const pos = geo.attributes.position;
-  const colors = new Float32Array(pos.count * 3);
-  const cBase = new THREE.Color(0x282338);
-  const cMid = new THREE.Color(0x4a3b52);
-  const cSnow = new THREE.Color(0xffe9dc);
-  const tmpColor = new THREE.Color();
-
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i);
-    let y = pos.getY(i);
-    let z = pos.getZ(i);
-
-    const hNorm = THREE.MathUtils.clamp(y / peakHeight, 0, 1);
-    const angle = Math.atan2(z, x);
-
-    // Concave volcanic flare near base + gentle ridgelines
-    const flare = 1 + (1 - hNorm) * 0.28;
-    const ridge = 1 + Math.sin(angle * 7 + hNorm * 3.2) * 0.035 * (1 - hNorm * 0.5);
-    x *= flare * ridge;
-    z *= flare * ridge;
-
-    // Slight flat crater at summit
-    if (hNorm > 0.94) {
-      y = peakHeight * 0.95;
-    }
-    pos.setXYZ(i, x, y, z);
-
-    // Snow line with jagged ridge fingers
-    const snowThreshold = 0.62 + Math.sin(angle * 9) * 0.055 + Math.cos(angle * 5) * 0.03;
-    if (hNorm > snowThreshold) {
-      const snowMix = THREE.MathUtils.smoothstep(hNorm, snowThreshold, snowThreshold + 0.08);
-      tmpColor.copy(cMid).lerp(cSnow, snowMix);
-    } else {
-      tmpColor.copy(cBase).lerp(cMid, THREE.MathUtils.smoothstep(hNorm, 0.0, 0.55));
-    }
-    colors[i * 3] = tmpColor.r;
-    colors[i * 3 + 1] = tmpColor.g;
-    colors[i * 3 + 2] = tmpColor.b;
-  }
-
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.computeVertexNormals();
-
-  const mat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.88,
-    metalness: 0.03,
-  });
-
-  const fuji = new THREE.Mesh(geo, mat);
-  fuji.position.set(-820, -2, 240);
-  return fuji;
-}
-
 export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
   const group = new THREE.Group();
   const rand = createSeededRandom(2026);
   const startLightMaterials: THREE.MeshStandardMaterial[] = [];
 
-  // 1. Ground terrain + Lake Basin (lake sits west of x = -296)
-  const groundMat = new THREE.MeshStandardMaterial({
-    color: 0x1a201b,
-    roughness: 0.92,
-    metalness: 0.04,
-  });
-  const eastGround = new THREE.Mesh(new THREE.PlaneGeometry(1800, 2200), groundMat);
-  eastGround.rotation.x = -Math.PI / 2;
-  eastGround.position.set(604, -0.05, -100);
-  eastGround.receiveShadow = true;
-  group.add(eastGround);
+  // 1. Textured Grass Terrain, Gravel Shoulders, Stone Paths & Lakeside Water
+  const terrainWater = buildTerrainAndWater(spline);
+  group.add(terrainWater.group);
 
-  // Southern & northern land shoulders framing the lake
-  const southShore = new THREE.Mesh(new THREE.PlaneGeometry(1400, 600), groundMat);
-  southShore.rotation.x = -Math.PI / 2;
-  southShore.position.set(-996, -0.06, 760);
-  southShore.receiveShadow = true;
-  group.add(southShore);
-
-  const northShore = new THREE.Mesh(new THREE.PlaneGeometry(1400, 600), groundMat);
-  northShore.rotation.x = -Math.PI / 2;
-  northShore.position.set(-996, -0.06, -800);
-  northShore.receiveShadow = true;
-  group.add(northShore);
-
-  // Calm twilight lake surface catching golden-hour HDRI & Fuji reflections
-  const lakeMat = new THREE.MeshStandardMaterial({
-    color: 0x26415e,
-    metalness: 0.92,
-    roughness: 0.09,
-    envMapIntensity: 2.0,
-  });
-  const lake = new THREE.Mesh(new THREE.PlaneGeometry(1450, 960), lakeMat);
-  lake.rotation.x = -Math.PI / 2;
-  lake.position.set(-1015, -0.18, -20);
-  lake.receiveShadow = true;
-  group.add(lake);
-
-  // Mount Fuji & Distant Mountain Ring
-  group.add(createMountFuji());
+  // Monumental Snow-Capped Mount Fuji & Distant Mountain Ring
+  group.add(buildMountFuji());
 
   const ridgeMat = new THREE.MeshStandardMaterial({
     color: 0x2b2338,
     roughness: 0.95,
     metalness: 0.02,
   });
-  const ridgeGeo = new THREE.ConeGeometry(230, 82, 16);
-  const ridgeCount = 28;
+  const ridgeGeo = new THREE.ConeGeometry(210, 68, 16);
+  const ridgeCount = 26;
   const ridges = new THREE.InstancedMesh(ridgeGeo, ridgeMat, ridgeCount);
   const dummy = new THREE.Object3D();
+  let ridgePlaced = 0;
   for (let i = 0; i < ridgeCount; i++) {
     const a = (i / ridgeCount) * Math.PI * 2;
-    const dist = 1120 + rand() * 220;
+    const dist = 1180 + rand() * 220;
     const sx = Math.cos(a) * dist;
     const sz = Math.sin(a) * dist - 60;
-    const hScale = 0.7 + rand() * 0.95;
-    dummy.position.set(sx, 22 * hScale, sz);
+    // Keep sightline in front of Mount Fuji clear
+    if (sx < -420 && Math.abs(sz - 95) < 460) continue;
+    const hScale = 0.65 + rand() * 0.75;
+    dummy.position.set(sx, 18 * hScale, sz);
     dummy.rotation.set(0, rand() * Math.PI, 0);
-    dummy.scale.set(1.1 + rand() * 0.9, hScale, 0.8 + rand() * 0.6);
+    dummy.scale.set(1.1 + rand() * 0.8, hScale, 0.8 + rand() * 0.6);
     dummy.updateMatrix();
-    ridges.setMatrixAt(i, dummy.matrix);
+    ridges.setMatrixAt(ridgePlaced++, dummy.matrix);
   }
+  ridges.count = ridgePlaced;
   ridges.instanceMatrix.needsUpdate = true;
   group.add(ridges);
 
@@ -356,7 +235,8 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
   group.add(gantry);
 
   // 3. Collect placement transforms by zone
-  const buildingTransforms: { pos: THREE.Vector3; yaw: number; w: number; h: number; d: number }[] = [];
+  group.add(buildShibuyaCity(spline));
+
   const streetLampTransforms: { pos: THREE.Vector3; yaw: number }[] = [];
   const utilityPoleTransforms: { pos: THREE.Vector3; yaw: number; side: number }[] = [];
   const vendingTransforms: { pos: THREE.Vector3; yaw: number }[] = [];
@@ -365,28 +245,6 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
   const toriiTransforms: { pos: THREE.Vector3; yaw: number }[] = [];
   const cedarTransforms: { pos: THREE.Vector3; scale: number }[] = [];
   const chevronTransforms: { pos: THREE.Vector3; yaw: number }[] = [];
-
-  const buildingStep = 19;
-  const numBuildingSteps = Math.floor(spline.totalLength / buildingStep);
-  for (let i = 0; i < numBuildingSteps; i++) {
-    const t = i / numBuildingSteps;
-    const zone = getZoneAtProgress(t).id;
-    const s = spline.getSampleAtProgress(t);
-    const yaw = Math.atan2(s.tangent.x, s.tangent.z);
-
-    if (zone === 'neon-city') {
-      for (const side of [-1, 1]) {
-        const w = 10 + rand() * 8;
-        const d = 10 + rand() * 8;
-        const h = 14 + rand() * 26;
-        const lat = side * (16 + d * 0.5 + rand() * 4);
-        const pos = s.point.clone().addScaledVector(s.right, lat);
-        if (isClearOfTrack(pos, spline, BARRIER_HALF_WIDTH + d * 0.55 + 1.5)) {
-          buildingTransforms.push({ pos, yaw, w, h, d });
-        }
-      }
-    }
-  }
 
   // Streetlamps in Neon City & Lakeside
   const lampSpacing = 26;
@@ -447,13 +305,14 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     const s = spline.getSampleAtProgress(t);
     const yaw = Math.atan2(s.tangent.x, s.tangent.z);
     for (const side of [-1, 1]) {
-      const treePos = s.point.clone().addScaledVector(s.right, side * (12.2 + rand() * 3.5));
-      if (isClearOfTrack(treePos, spline, BARRIER_HALF_WIDTH + 2.8)) {
-        sakuraTransforms.push({ pos: treePos, yaw: rand() * Math.PI * 2, scale: 0.85 + rand() * 0.45 });
+      // Keep trunks & low branches comfortably clear of the road and chase camera
+      const treePos = s.point.clone().addScaledVector(s.right, side * (14.6 + rand() * 5.0));
+      if (isClearOfTrack(treePos, spline, BARRIER_HALF_WIDTH + 5.2)) {
+        sakuraTransforms.push({ pos: treePos, yaw: rand() * Math.PI * 2, scale: 0.74 + rand() * 0.66 });
       }
       if (i % 2 === 0) {
-        const lanternPos = s.point.clone().addScaledVector(s.right, side * 9.6);
-        if (isClearOfTrack(lanternPos, spline, BARRIER_HALF_WIDTH + 0.9)) {
+        const lanternPos = s.point.clone().addScaledVector(s.right, side * 9.8);
+        if (isClearOfTrack(lanternPos, spline, BARRIER_HALF_WIDTH + 1.0)) {
           stoneLanternTransforms.push({ pos: lanternPos, yaw });
         }
       }
@@ -497,76 +356,14 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     }
   }
 
-  // 4. Instantiate Buildings + Original Neon Signs
-  if (buildingTransforms.length > 0) {
-    const facadeTex = createBuildingFacadeTexture();
-    const buildingMat = new THREE.MeshStandardMaterial({
-      map: facadeTex,
-      emissiveMap: facadeTex,
-      emissive: 0xffe4c4,
-      emissiveIntensity: 0.48,
-      roughness: 0.55,
-      metalness: 0.25,
-    });
-    const bGeo = new THREE.BoxGeometry(1, 1, 1);
-    const bMesh = new THREE.InstancedMesh(bGeo, buildingMat, buildingTransforms.length);
-    bMesh.castShadow = true;
-    bMesh.receiveShadow = true;
-
-    buildingTransforms.forEach((b, idx) => {
-      dummy.position.set(b.pos.x, b.h * 0.5, b.pos.z);
-      dummy.rotation.set(0, b.yaw, 0);
-      dummy.scale.set(b.w, b.h, b.d);
-      dummy.updateMatrix();
-      bMesh.setMatrixAt(idx, dummy.matrix);
-    });
-    bMesh.instanceMatrix.needsUpdate = true;
-    group.add(bMesh);
-  }
-
-  // Original Neon Billboards along Neon City Street
-  const neonSpecs = [
-    { title: 'KAZE // 風', sub: 'NIGHT EXPRESS', bg: '#ec4899', fg: '#f43f5e', vert: false },
-    { title: 'AKARI灯', sub: 'ARCADE', bg: '#06b6d4', fg: '#22d3ee', vert: true },
-    { title: 'TSUKI // 月', sub: 'MIDNIGHT RUN', bg: '#8b5cf6', fg: '#c084fc', vert: false },
-    { title: 'SHINOBI', sub: '24H', bg: '#f59e0b', fg: '#fbbf24', vert: true },
-    { title: 'RAMEN 24', sub: 'HOT BOWL', bg: '#ef4444', fg: '#fb7185', vert: false },
-    { title: 'KITSUNE', sub: 'TUNE LAB', bg: '#10b981', fg: '#34d399', vert: true },
-  ];
-
-  for (let i = 0; i < 18; i++) {
-    const t = 0.025 + (i / 18) * 0.235;
-    const s = spline.getSampleAtProgress(t);
-    const side = i % 2 === 0 ? 1 : -1;
-    const pos = s.point.clone().addScaledVector(s.right, side * 12.2);
-    if (!isClearOfTrack(pos, spline, BARRIER_HALF_WIDTH + 2.0)) continue;
-
-    const spec = neonSpecs[i % neonSpecs.length];
-    const nTex = createNeonSignTexture(spec.title, spec.sub, spec.bg, spec.fg, spec.vert);
-    const nMat = new THREE.MeshStandardMaterial({
-      map: nTex,
-      emissiveMap: nTex,
-      emissive: 0xffffff,
-      emissiveIntensity: 3.4,
-      roughness: 0.2,
-      side: THREE.DoubleSide,
-    });
-    const w = spec.vert ? 2.2 : 6.4;
-    const h = spec.vert ? 6.8 : 2.1;
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(w, h), nMat);
-    sign.position.set(pos.x, spec.vert ? 6.4 : 5.2, pos.z);
-    // Rotate by +PI so the front face points toward oncoming drivers
-    sign.rotation.y = Math.atan2(s.tangent.x, s.tangent.z) + Math.PI + (side === 1 ? -0.35 : 0.35);
-    group.add(sign);
-  }
-
-  // 5. Instanced Streetlamps
+  // 5. Instanced Streetlamps + Warm Road Light Pools
+  const lampLightPositions: THREE.Vector3[] = [];
   if (streetLampTransforms.length > 0) {
     const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.3 });
     const bulbMat = new THREE.MeshStandardMaterial({
       color: 0xfff7ed,
       emissive: 0xffb347,
-      emissiveIntensity: 3.4,
+      emissiveIntensity: 4.2,
     });
     const poleGeo = new THREE.CylinderGeometry(0.09, 0.13, 6.2, 8);
     const armGeo = new THREE.BoxGeometry(1.8, 0.12, 0.12);
@@ -576,6 +373,20 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     const arms = new THREE.InstancedMesh(armGeo, poleMat, streetLampTransforms.length);
     const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, streetLampTransforms.length);
     poles.castShadow = true;
+    poles.receiveShadow = true;
+    arms.castShadow = true;
+
+    const poolGeo = new THREE.PlaneGeometry(11.5, 11.5);
+    poolGeo.rotateX(-Math.PI / 2);
+    const poolMat = new THREE.MeshBasicMaterial({
+      map: createLampPoolTexture(),
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const pools = new THREE.InstancedMesh(poolGeo, poolMat, streetLampTransforms.length);
 
     streetLampTransforms.forEach((l, idx) => {
       dummy.position.set(l.pos.x, 3.1, l.pos.z);
@@ -590,14 +401,26 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
       dummy.updateMatrix();
       arms.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(l.pos.x + dirX * 1.4, 5.98, l.pos.z + dirZ * 1.4);
+      const bx = l.pos.x + dirX * 1.4;
+      const bz = l.pos.z + dirZ * 1.4;
+      dummy.position.set(bx, 5.98, bz);
       dummy.updateMatrix();
       bulbs.setMatrixAt(idx, dummy.matrix);
+
+      // Record bulb overhead world pos for pooled dynamic point lights
+      lampLightPositions.push(new THREE.Vector3(bx, 5.6, bz));
+
+      // Warm pool of light on the road surface directly below lamp head
+      dummy.position.set(bx, 0.015, bz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      pools.setMatrixAt(idx, dummy.matrix);
     });
     poles.instanceMatrix.needsUpdate = true;
     arms.instanceMatrix.needsUpdate = true;
     bulbs.instanceMatrix.needsUpdate = true;
-    group.add(poles, arms, bulbs);
+    pools.instanceMatrix.needsUpdate = true;
+    group.add(poles, arms, bulbs, pools);
   }
 
   // 6. Instanced Utility Poles + Catenary Power Lines
@@ -609,6 +432,8 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     const poles = new THREE.InstancedMesh(pGeo, woodMat, utilityPoleTransforms.length);
     const crossarms = new THREE.InstancedMesh(cGeo, woodMat, utilityPoleTransforms.length);
     poles.castShadow = true;
+    poles.receiveShadow = true;
+    crossarms.castShadow = true;
 
     utilityPoleTransforms.forEach((p, idx) => {
       dummy.position.set(p.pos.x, 4.1, p.pos.z);
@@ -673,6 +498,7 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     const vGeo = new THREE.BoxGeometry(1.15, 1.95, 0.85);
     const vMesh = new THREE.InstancedMesh(vGeo, vMat, vendingTransforms.length);
     vMesh.castShadow = true;
+    vMesh.receiveShadow = true;
     vendingTransforms.forEach((v, idx) => {
       dummy.position.set(v.pos.x, 0.975, v.pos.z);
       dummy.rotation.set(0, v.yaw, 0);
@@ -684,69 +510,8 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     group.add(vMesh);
   }
 
-  // 8. Instanced Sakura Trees (Trunks + Organic Multi-Cluster Blossom Canopies)
-  if (sakuraTransforms.length > 0) {
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b2824, roughness: 0.9 });
-    const trunkGeo = new THREE.CylinderGeometry(0.24, 0.44, 4.3, 10);
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, sakuraTransforms.length);
-    trunks.castShadow = true;
-    trunks.receiveShadow = true;
-
-    const petalCanopyMat = new THREE.MeshStandardMaterial({
-      color: 0xf9a8d4,
-      emissive: 0xf472b6,
-      emissiveIntensity: 0.08,
-      roughness: 0.82,
-    });
-    const clusterGeo = new THREE.IcosahedronGeometry(2.05, 2);
-    const cPos = clusterGeo.attributes.position;
-    for (let i = 0; i < cPos.count; i++) {
-      const vx = cPos.getX(i);
-      const vy = cPos.getY(i);
-      const vz = cPos.getZ(i);
-      const n = 1 + Math.sin(vx * 2.1 + vy * 1.7) * 0.14 + Math.cos(vz * 2.3) * 0.1;
-      cPos.setXYZ(i, vx * n, vy * n * 0.78, vz * n);
-    }
-    clusterGeo.computeVertexNormals();
-
-    const clustersPerTree = 5;
-    const canopies = new THREE.InstancedMesh(
-      clusterGeo,
-      petalCanopyMat,
-      sakuraTransforms.length * clustersPerTree,
-    );
-    canopies.castShadow = true;
-    canopies.receiveShadow = true;
-
-    sakuraTransforms.forEach((t, idx) => {
-      dummy.position.set(t.pos.x, 2.15 * t.scale, t.pos.z);
-      dummy.rotation.set(0, t.yaw, 0);
-      dummy.scale.set(t.scale, t.scale, t.scale);
-      dummy.updateMatrix();
-      trunks.setMatrixAt(idx, dummy.matrix);
-
-      const offsets = [
-        [0, 5.2, 0, 1.15],
-        [1.5, 4.4, 0.9, 0.88],
-        [-1.4, 4.6, -0.8, 0.92],
-        [0.8, 4.3, -1.4, 0.82],
-        [-1.1, 4.9, 1.2, 0.85],
-      ];
-      offsets.forEach(([ox, oy, oz, cs], cIdx) => {
-        const cos = Math.cos(t.yaw);
-        const sin = Math.sin(t.yaw);
-        const wx = t.pos.x + (ox * cos - oz * sin) * t.scale;
-        const wz = t.pos.z + (ox * sin + oz * cos) * t.scale;
-        dummy.position.set(wx, oy * t.scale, wz);
-        dummy.scale.setScalar(t.scale * cs);
-        dummy.updateMatrix();
-        canopies.setMatrixAt(idx * clustersPerTree + cIdx, dummy.matrix);
-      });
-    });
-    trunks.instanceMatrix.needsUpdate = true;
-    canopies.instanceMatrix.needsUpdate = true;
-    group.add(trunks, canopies);
-  }
+  // 8. Instanced Organic Branching Sakura Trees (no faceted blobs, clear of camera)
+  group.add(buildSakuraTrees(sakuraTransforms));
 
   // 9. Instanced Stone Lanterns (Toro)
   if (stoneLanternTransforms.length > 0) {
@@ -764,6 +529,8 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     const roofs = new THREE.InstancedMesh(roofGeo, stoneMat, stoneLanternTransforms.length);
     const boxes = new THREE.InstancedMesh(boxGeo, glowMat, stoneLanternTransforms.length);
     bases.castShadow = true;
+    bases.receiveShadow = true;
+    roofs.castShadow = true;
 
     stoneLanternTransforms.forEach((l, idx) => {
       dummy.rotation.set(0, l.yaw, 0);
@@ -917,6 +684,7 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
 
     const boards = new THREE.InstancedMesh(boardGeo, cMat, chevronTransforms.length);
     const posts = new THREE.InstancedMesh(postGeo, postMat, chevronTransforms.length);
+    boards.castShadow = true;
     posts.castShadow = true;
 
     chevronTransforms.forEach((ch, idx) => {
@@ -965,22 +733,25 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
   return {
     group,
     startLightMaterials,
+    lampLightPositions,
     setPetalCount(count: number) {
       activePetals = Math.min(maxPetals, Math.max(0, count));
       petalMesh.count = activePetals;
     },
     update(dt: number, playerPos: THREE.Vector3, lapProgress: number) {
       elapsed += dt;
-      // Show petals prominently in Sakura Avenue (0.28..0.54) and fading through Torii Pass (0.54..0.74)
+      terrainWater.updateWater(dt);
+      // Petals fall ONLY while driving through the cherry blossom trees area (0.28..0.54)
       let zoneWeight = 0;
-      if (lapProgress >= 0.25 && lapProgress <= 0.56) {
+      if (lapProgress >= 0.285 && lapProgress <= 0.535) {
         zoneWeight = 1.0;
-      } else if (lapProgress > 0.56 && lapProgress <= 0.75) {
-        zoneWeight = THREE.MathUtils.lerp(0.85, 0.0, (lapProgress - 0.56) / 0.19);
-      } else if (lapProgress > 0.20 && lapProgress < 0.25) {
-        zoneWeight = (lapProgress - 0.20) / 0.05;
+      } else if (lapProgress > 0.275 && lapProgress < 0.285) {
+        zoneWeight = (lapProgress - 0.275) / 0.01;
+      } else if (lapProgress > 0.535 && lapProgress <= 0.545) {
+        zoneWeight = 1.0 - (lapProgress - 0.535) / 0.01;
       }
       const effectiveCount = Math.round(activePetals * zoneWeight);
+      petalMesh.visible = effectiveCount > 0;
       petalMesh.count = effectiveCount;
       if (effectiveCount === 0) return;
 

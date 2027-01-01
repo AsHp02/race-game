@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
-const SHADOW_FRUSTUM_HALF = 56;
-const SHADOW_DISTANCE = 150;
+const SHADOW_FRUSTUM_HALF = 76;
+const SHADOW_DISTANCE = 175;
 
 export class SunShadowController {
   readonly light: THREE.DirectionalLight;
@@ -12,18 +12,19 @@ export class SunShadowController {
     this.sunDir = sunDirection.clone().normalize();
     this.mapSize = initialSize;
 
-    this.light = new THREE.DirectionalLight(0xffa458, 2.35);
+    // Natural warm golden-hour sunlight
+    this.light = new THREE.DirectionalLight(0xffdfb0, 2.85);
     this.light.castShadow = true;
     this.light.shadow.mapSize.set(initialSize, initialSize);
     this.light.shadow.camera.near = 10;
-    this.light.shadow.camera.far = 320;
+    this.light.shadow.camera.far = 380;
     this.light.shadow.camera.left = -SHADOW_FRUSTUM_HALF;
     this.light.shadow.camera.right = SHADOW_FRUSTUM_HALF;
     this.light.shadow.camera.top = SHADOW_FRUSTUM_HALF;
     this.light.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF;
-    this.light.shadow.bias = -0.0003;
-    this.light.shadow.normalBias = 0.016;
-    this.light.shadow.radius = 1.8;
+    this.light.shadow.bias = -0.00035;
+    this.light.shadow.normalBias = 0.02;
+    this.light.shadow.radius = 2.6;
 
     scene.add(this.light);
     scene.add(this.light.target);

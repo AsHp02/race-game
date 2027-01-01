@@ -6,8 +6,8 @@ function hash2D(x: number, y: number): number {
 }
 
 function tileableValueNoise(u: number, v: number, period: number): number {
-  const x = u * period;
-  const y = v * period;
+  const x = ((u % 1) + 1) % 1 * period;
+  const y = ((v % 1) + 1) % 1 * period;
   const x0 = Math.floor(x) % period;
   const y0 = Math.floor(y) % period;
   const x1 = (x0 + 1) % period;
@@ -30,8 +30,8 @@ function tileableValueNoise(u: number, v: number, period: number): number {
 }
 
 /**
- * Generates a tileable RGBA puddle mask texture:
- * R = puddle mask (0 = damp asphalt, 1 = standing water puddle)
+ * Generates an irregular domain-warped tileable puddle mask texture:
+ * R = irregular broken puddle patches (~18-22% coverage)
  * G, B = micro-ripple tangent perturbation
  */
 function createPuddleMaskTexture(): THREE.DataTexture {
@@ -43,14 +43,17 @@ function createPuddleMaskTexture(): THREE.DataTexture {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      // Multi-octave tileable puddle noise
-      const n1 = tileableValueNoise(u, v, 3);
-      const n2 = tileableValueNoise(u, v, 6) * 0.5;
-      const n3 = tileableValueNoise(u, v, 12) * 0.25;
-      const raw = (n1 + n2 + n3) / 1.75;
+      // Domain warp for irregular organic puddle shapes (breaks up large blobs)
+      const warpU = u + (tileableValueNoise(u + 0.17, v + 0.31, 4) - 0.5) * 0.18;
+      const warpV = v + (tileableValueNoise(u + 0.73, v + 0.19, 4) - 0.5) * 0.18;
 
-      // Discrete organic puddles (~24% coverage) leaving wide stretches of dark textured asphalt
-      const puddle = THREE.MathUtils.smoothstep(raw, 0.56, 0.72);
+      const n1 = tileableValueNoise(warpU, warpV, 5);
+      const n2 = tileableValueNoise(warpU * 1.1, warpV * 1.1, 10) * 0.55;
+      const n3 = tileableValueNoise(u, v, 22) * 0.3;
+      const raw = (n1 + n2 + n3) / 1.85;
+
+      // Irregular discrete patches separated by wide stretches of rough dark asphalt
+      const puddle = THREE.MathUtils.smoothstep(raw, 0.57, 0.71);
       heights[y * size + x] = raw;
 
       const idx = (y * size + x) * 4;
@@ -59,15 +62,15 @@ function createPuddleMaskTexture(): THREE.DataTexture {
     }
   }
 
-  // Subtle normal perturbation in G/B channels
+  // Tangent perturbation in G/B channels
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const xm = (x - 1 + size) % size;
       const xp = (x + 1) % size;
       const ym = (y - 1 + size) % size;
       const yp = (y + 1) % size;
-      const dx = (heights[y * size + xp] - heights[y * size + xm]) * 6.0;
-      const dy = (heights[yp * size + x] - heights[ym * size + x]) * 6.0;
+      const dx = (heights[y * size + xp] - heights[y * size + xm]) * 7.0;
+      const dy = (heights[yp * size + x] - heights[ym * size + x]) * 7.0;
       const idx = (y * size + x) * 4;
       data[idx + 1] = Math.round(THREE.MathUtils.clamp(dx * 0.5 + 0.5, 0, 1) * 255);
       data[idx + 2] = Math.round(THREE.MathUtils.clamp(dy * 0.5 + 0.5, 0, 1) * 255);
@@ -90,6 +93,9 @@ export class PlanarReflectionSystem {
   readonly textureMatrix: THREE.Matrix4;
   readonly puddleMask: THREE.DataTexture;
 
+  private readonly timeUniform = { value: 0 };
+  private readonly texelUniform = { value: new THREE.Vector2(1 / 640, 1 / 360) };
+
   private scale: number;
   private readonly normal = new THREE.Vector3(0, 1, 0);
   private readonly reflectorPos = new THREE.Vector3(0, 0, 0);
@@ -108,29 +114,32 @@ export class PlanarReflectionSystem {
     this.textureMatrix = new THREE.Matrix4();
     this.puddleMask = createPuddleMaskTexture();
 
-    this.renderTarget = new THREE.WebGLRenderTarget(
-      Math.max(128, Math.floor(width * scale)),
-      Math.max(128, Math.floor(height * scale)),
-      {
-        type: THREE.HalfFloatType,
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        depthBuffer: true,
-      },
-    );
+    const rtW = Math.max(128, Math.floor(width * scale));
+    const rtH = Math.max(128, Math.floor(height * scale));
+    this.texelUniform.value.set(1 / rtW, 1 / rtH);
+
+    this.renderTarget = new THREE.WebGLRenderTarget(rtW, rtH, {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+    });
   }
 
   resize(width: number, height: number, scale = this.scale): void {
     this.scale = scale;
-    this.renderTarget.setSize(
-      Math.max(128, Math.floor(width * scale)),
-      Math.max(128, Math.floor(height * scale)),
-    );
+    const rtW = Math.max(128, Math.floor(width * scale));
+    const rtH = Math.max(128, Math.floor(height * scale));
+    this.renderTarget.setSize(rtW, rtH);
+    this.texelUniform.value.set(1 / rtW, 1 / rtH);
+  }
+
+  updateTime(elapsedSec: number): void {
+    this.timeUniform.value = elapsedSec;
   }
 
   /**
    * Renders the mirrored y=0 reflection pass with oblique near-plane clipping.
-   * Hides the road group during the pass so scene objects reflect cleanly.
    */
   render(
     renderer: THREE.WebGLRenderer,
@@ -159,7 +168,6 @@ export class PlanarReflectionSystem {
     this.virtualCamera.updateMatrixWorld();
     this.virtualCamera.projectionMatrix.copy(mainCamera.projectionMatrix);
 
-    // Build projective UV matrix
     this.textureMatrix.set(
       0.5, 0.0, 0.0, 0.5,
       0.0, 0.5, 0.0, 0.5,
@@ -169,7 +177,6 @@ export class PlanarReflectionSystem {
     this.textureMatrix.multiply(this.virtualCamera.projectionMatrix);
     this.textureMatrix.multiply(this.virtualCamera.matrixWorldInverse);
 
-    // Oblique clip plane at y = 0.01 to clip anything under the road
     this.reflPlane.setFromNormalAndCoplanarPoint(this.normal, this.reflectorPos);
     this.reflPlane.applyMatrix4(this.virtualCamera.matrixWorldInverse);
     this.clipPlane.set(
@@ -215,18 +222,22 @@ export class PlanarReflectionSystem {
   }
 
   /**
-   * Injects puddle-masked planar reflection into the road's MeshStandardMaterial
-   * while preserving all PBR asphalt shading and cast directional shadows.
+   * Injects irregular rippled & softly blurred puddle reflections over
+   * rougher dark asphalt while preserving all received sun shadows.
    */
   attachToRoadMaterial(material: THREE.MeshStandardMaterial): void {
     const uReflectMap = { value: this.renderTarget.texture };
     const uReflectMatrix = { value: this.textureMatrix };
     const uPuddleMap = { value: this.puddleMask };
+    const uTime = this.timeUniform;
+    const uReflTexel = this.texelUniform;
 
     material.onBeforeCompile = (shader) => {
       shader.uniforms.uReflectMap = uReflectMap;
       shader.uniforms.uReflectMatrix = uReflectMatrix;
       shader.uniforms.uPuddleMap = uPuddleMap;
+      shader.uniforms.uTime = uTime;
+      shader.uniforms.uReflTexel = uReflTexel;
 
       shader.vertexShader = shader.vertexShader
         .replace(
@@ -250,35 +261,47 @@ export class PlanarReflectionSystem {
           `#include <common>
           uniform sampler2D uReflectMap;
           uniform sampler2D uPuddleMap;
+          uniform float uTime;
+          uniform vec2 uReflTexel;
           varying vec4 vReflectCoord;
           varying vec3 vRoadWorldPos;`,
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-          vec4 puddleSampleRough = texture2D(uPuddleMap, vRoadWorldPos.xz * 0.032);
+          vec4 puddleSampleRough = texture2D(uPuddleMap, vRoadWorldPos.xz * 0.048);
           float puddleMaskVal = puddleSampleRough.r;
-          roughnessFactor = mix(max(roughnessFactor, 0.52), 0.05, puddleMaskVal);`,
+          roughnessFactor = mix(max(roughnessFactor, 0.80), 0.07, puddleMaskVal);`,
         )
         .replace(
           '#include <opaque_fragment>',
           `
           if (vReflectCoord.w > 0.001) {
-            vec4 puddleSample = texture2D(uPuddleMap, vRoadWorldPos.xz * 0.032);
+            vec4 puddleSample = texture2D(uPuddleMap, vRoadWorldPos.xz * 0.048);
             float puddle = puddleSample.r;
             if (puddle > 0.01) {
-              vec2 ripple = (puddleSample.gb - 0.5) * 0.014 * puddle;
-              vec2 projUv = clamp(vReflectCoord.xy / vReflectCoord.w + ripple, vec2(0.002), vec2(0.998));
-              vec3 reflCol = texture2D(uReflectMap, projUv).rgb;
+              // Subtle spatial + animated water ripple distortion
+              vec2 animRipple = vec2(
+                sin(vRoadWorldPos.x * 3.1 + uTime * 2.0) * cos(vRoadWorldPos.z * 2.7 - uTime * 1.6),
+                cos(vRoadWorldPos.z * 3.3 + uTime * 1.8) * sin(vRoadWorldPos.x * 2.4 + uTime * 1.4)
+              ) * 0.0038;
+              vec2 ripple = ((puddleSample.gb - 0.5) * 0.018 + animRipple) * puddle;
+              vec2 baseUv = clamp(vReflectCoord.xy / vReflectCoord.w + ripple, vec2(0.004), vec2(0.996));
+
+              // 5-tap wet-surface blur scaled by puddle edge & texel size
+              vec2 blurStep = uReflTexel * mix(2.4, 1.35, puddle);
+              vec3 reflCol = texture2D(uReflectMap, baseUv).rgb * 0.36;
+              reflCol += texture2D(uReflectMap, clamp(baseUv + vec2(blurStep.x, blurStep.y), vec2(0.004), vec2(0.996))).rgb * 0.16;
+              reflCol += texture2D(uReflectMap, clamp(baseUv + vec2(-blurStep.x, blurStep.y), vec2(0.004), vec2(0.996))).rgb * 0.16;
+              reflCol += texture2D(uReflectMap, clamp(baseUv + vec2(blurStep.x, -blurStep.y), vec2(0.004), vec2(0.996))).rgb * 0.16;
+              reflCol += texture2D(uReflectMap, clamp(baseUv + vec2(-blurStep.x, -blurStep.y), vec2(0.004), vec2(0.996))).rgb * 0.16;
 
               vec3 viewDirW = normalize(cameraPosition - vRoadWorldPos);
               float ndv = clamp(viewDirW.y, 0.0, 1.0);
               float fresnel = mix(0.24, 0.72, pow(1.0 - ndv, 2.8));
 
-              // Darken wet puddle base slightly for authentic water-on-asphalt contrast,
-              // then blend planar reflection only inside puddles (keeping asphalt & shadows crisp)
-              vec3 puddleBase = outgoingLight * mix(1.0, 0.58, puddle);
-              float reflBlend = puddle * fresnel * 0.66;
+              vec3 puddleBase = outgoingLight * mix(1.0, 0.52, puddle);
+              float reflBlend = puddle * fresnel * 0.64;
               outgoingLight = mix(puddleBase, reflCol, reflBlend);
             }
           }
@@ -286,7 +309,7 @@ export class PlanarReflectionSystem {
         );
     };
 
-    material.customProgramCacheKey = () => 'kaze-wet-road-planar-v1';
+    material.customProgramCacheKey = () => 'kaze-wet-road-planar-v2';
     material.needsUpdate = true;
   }
 

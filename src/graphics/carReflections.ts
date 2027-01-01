@@ -32,13 +32,17 @@ export class CarReflectionProbe {
 
   applyToCar(rig: CarVisualRig, fallbackEnv: THREE.Texture | null): void {
     const env = this.cubeRT ? this.cubeRT.texture : fallbackEnv;
-    if (rig.paintMaterial.envMap !== env) {
-      rig.paintMaterial.envMap = env;
-      rig.paintMaterial.needsUpdate = true;
+    for (const m of rig.paintMaterials) {
+      if (m.envMap !== env) {
+        m.envMap = env;
+        m.needsUpdate = true;
+      }
     }
-    if (rig.glassMaterial.envMap !== env) {
-      rig.glassMaterial.envMap = env;
-      rig.glassMaterial.needsUpdate = true;
+    for (const m of rig.glassMaterials) {
+      if (m.envMap !== env) {
+        m.envMap = env;
+        m.needsUpdate = true;
+      }
     }
   }
 

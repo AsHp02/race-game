@@ -16,6 +16,7 @@ export class SoundEngine {
 
   private initialized = false;
   private muted = false;
+  private lastCrashTime = 0;
 
   unlock(): void {
     if (this.initialized) {
@@ -143,53 +144,84 @@ export class SoundEngine {
 
   playCrash(impactSpeed: number): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.muted) return;
-    if (impactSpeed < 3.5) return;
+    if (impactSpeed < 1.8) return;
 
     const now = this.ctx.currentTime;
-    const strength = Math.min(1, impactSpeed / 26);
+    if (now - this.lastCrashTime < 0.16) return;
+    this.lastCrashTime = now;
 
-    // Low thud
+    const strength = Math.min(1, Math.max(0.28, impactSpeed / 22));
+
+    // Low bass impact thud
     const thudOsc = this.ctx.createOscillator();
     const thudGain = this.ctx.createGain();
     thudOsc.type = 'sine';
-    thudOsc.frequency.setValueAtTime(115, now);
-    thudOsc.frequency.exponentialRampToValueAtTime(38, now + 0.18);
-    thudGain.gain.setValueAtTime(0.38 * strength, now);
-    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    thudOsc.frequency.setValueAtTime(125, now);
+    thudOsc.frequency.exponentialRampToValueAtTime(34, now + 0.22);
+    thudGain.gain.setValueAtTime(0.45 * strength, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
     thudOsc.connect(thudGain);
     thudGain.connect(this.masterGain);
     thudOsc.start(now);
-    thudOsc.stop(now + 0.21);
+    thudOsc.stop(now + 0.25);
 
-    // Crunch noise burst
+    // Metallic scrape / crunch noise burst
     const crunch = this.ctx.createBufferSource();
     crunch.buffer = this.noiseBuffer;
     const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 950;
+    filter.type = 'bandpass';
+    filter.frequency.value = 1350;
+    filter.Q.value = 0.9;
     const cGain = this.ctx.createGain();
-    cGain.gain.setValueAtTime(0.28 * strength, now);
-    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    cGain.gain.setValueAtTime(0.36 * strength, now);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
     crunch.connect(filter);
     filter.connect(cGain);
     cGain.connect(this.masterGain);
     crunch.start(now);
-    crunch.stop(now + 0.16);
+    crunch.stop(now + 0.21);
   }
 
   playCountdownBeep(isGo: boolean): void {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = isGo ? 'triangle' : 'sine';
-    osc.frequency.setValueAtTime(isGo ? 880 : 440, now);
-    gain.gain.setValueAtTime(isGo ? 0.28 : 0.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (isGo ? 0.42 : 0.18));
-    osc.connect(gain);
-    gain.connect(this.masterGain);
-    osc.start(now);
-    osc.stop(now + (isGo ? 0.44 : 0.2));
+    if (!isGo) {
+      // Pre-race red-light warning pulse
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(392, now);
+      gain.gain.setValueAtTime(0.24, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+      osc.start(now);
+      osc.stop(now + 0.24);
+      return;
+    }
+
+    // Race-start starting hooter / air-horn blast on lights-out!
+    const hooterFilter = this.ctx.createBiquadFilter();
+    hooterFilter.type = 'lowpass';
+    hooterFilter.frequency.setValueAtTime(1700, now);
+
+    const hooterGain = this.ctx.createGain();
+    hooterGain.gain.setValueAtTime(0.001, now);
+    hooterGain.gain.linearRampToValueAtTime(0.42, now + 0.03);
+    hooterGain.gain.setValueAtTime(0.38, now + 0.38);
+    hooterGain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+
+    hooterFilter.connect(hooterGain);
+    hooterGain.connect(this.masterGain);
+
+    for (const freq of [311.13, 392.0, 466.16]) {
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.connect(hooterFilter);
+      osc.start(now);
+      osc.stop(now + 0.64);
+    }
   }
 
   playLapChime(isFinish: boolean): void {

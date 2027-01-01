@@ -37,9 +37,9 @@ export class PostProcessPipeline {
 
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      0.28, // strength
-      0.42, // radius
-      1.75, // threshold: only HDR emissives (neon, tail lights, headlights, lamps) bloom
+      0.18, // reduced strength so sunlight specular doesn't wash out cars
+      0.35, // tight bloom radius around neon/lamps/tail lights
+      2.25, // high threshold so only bright HDR emissives bloom
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
