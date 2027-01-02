@@ -52,8 +52,8 @@ function createPuddleMaskTexture(): THREE.DataTexture {
       const n3 = tileableValueNoise(u, v, 22) * 0.3;
       const raw = (n1 + n2 + n3) / 1.85;
 
-      // Irregular discrete patches separated by wide stretches of rough dark asphalt
-      const puddle = THREE.MathUtils.smoothstep(raw, 0.57, 0.71);
+      // Subtle, soft-edged organic rain-dampened patches (sparser coverage, zero harsh glare sheets)
+      const puddle = THREE.MathUtils.smoothstep(raw, 0.54, 0.84);
       heights[y * size + x] = raw;
 
       const idx = (y * size + x) * 4;
@@ -269,39 +269,40 @@ export class PlanarReflectionSystem {
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-          vec4 puddleSampleRough = texture2D(uPuddleMap, vRoadWorldPos.xz * 0.048);
+          vec4 puddleSampleRough = texture2D(uPuddleMap, vRoadWorldPos.xz * 0.044);
           float puddleMaskVal = puddleSampleRough.r;
-          roughnessFactor = mix(max(roughnessFactor, 0.80), 0.07, puddleMaskVal);`,
+          roughnessFactor = mix(max(roughnessFactor, 0.88), 0.36, puddleMaskVal * 0.85);`,
         )
         .replace(
           '#include <opaque_fragment>',
           `
           if (vReflectCoord.w > 0.001) {
-            vec4 puddleSample = texture2D(uPuddleMap, vRoadWorldPos.xz * 0.048);
+            vec4 puddleSample = texture2D(uPuddleMap, vRoadWorldPos.xz * 0.044);
             float puddle = puddleSample.r;
             if (puddle > 0.01) {
-              // Subtle spatial + animated water ripple distortion
               vec2 animRipple = vec2(
                 sin(vRoadWorldPos.x * 3.1 + uTime * 2.0) * cos(vRoadWorldPos.z * 2.7 - uTime * 1.6),
                 cos(vRoadWorldPos.z * 3.3 + uTime * 1.8) * sin(vRoadWorldPos.x * 2.4 + uTime * 1.4)
-              ) * 0.0038;
-              vec2 ripple = ((puddleSample.gb - 0.5) * 0.018 + animRipple) * puddle;
+              ) * 0.0022;
+              vec2 ripple = ((puddleSample.gb - 0.5) * 0.009 + animRipple) * puddle;
               vec2 baseUv = clamp(vReflectCoord.xy / vReflectCoord.w + ripple, vec2(0.004), vec2(0.996));
 
-              // 5-tap wet-surface blur scaled by puddle edge & texel size
-              vec2 blurStep = uReflTexel * mix(2.4, 1.35, puddle);
+              // Soft blurred planar reflection with compressed sky highlights so puddles never glare white
+              vec2 blurStep = uReflTexel * mix(2.6, 1.5, puddle);
               vec3 reflCol = texture2D(uReflectMap, baseUv).rgb * 0.36;
               reflCol += texture2D(uReflectMap, clamp(baseUv + vec2(blurStep.x, blurStep.y), vec2(0.004), vec2(0.996))).rgb * 0.16;
               reflCol += texture2D(uReflectMap, clamp(baseUv + vec2(-blurStep.x, blurStep.y), vec2(0.004), vec2(0.996))).rgb * 0.16;
               reflCol += texture2D(uReflectMap, clamp(baseUv + vec2(blurStep.x, -blurStep.y), vec2(0.004), vec2(0.996))).rgb * 0.16;
               reflCol += texture2D(uReflectMap, clamp(baseUv + vec2(-blurStep.x, -blurStep.y), vec2(0.004), vec2(0.996))).rgb * 0.16;
+              reflCol = reflCol / (1.0 + reflCol * 0.85);
 
               vec3 viewDirW = normalize(cameraPosition - vRoadWorldPos);
               float ndv = clamp(viewDirW.y, 0.0, 1.0);
-              float fresnel = mix(0.24, 0.72, pow(1.0 - ndv, 2.8));
+              float fresnel = mix(0.06, 0.24, pow(1.0 - ndv, 3.0));
 
-              vec3 puddleBase = outgoingLight * mix(1.0, 0.52, puddle);
-              float reflBlend = puddle * fresnel * 0.64;
+              // Subtle feathered reflection preserving shadows without excessive water shine
+              vec3 puddleBase = outgoingLight * mix(1.0, 0.76, puddle);
+              float reflBlend = puddle * fresnel * 0.55;
               outgoingLight = mix(puddleBase, reflCol, reflBlend);
             }
           }

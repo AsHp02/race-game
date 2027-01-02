@@ -9,6 +9,8 @@ All third-party assets used in **KAZE CIRCUIT** are CC0 (Public Domain):
   *Asphalt 02* by Dimitrios Savva & Rico Cilliers — [Poly Haven](https://polyhaven.com/a/asphalt_02) (License: CC0 1.0 Universal)
 - **Terrain Grass & Gravel Textures (`public/assets/grass_diff.jpg`, `grass_nor.jpg`, `gravel_diff.jpg`)**:
   *Forest Ground 01* and *Aerial Grass Rock* — [Poly Haven](https://polyhaven.com/textures) (License: CC0 1.0 Universal)
+- **Building & Footpath PBR Textures (`public/assets/pbr/`)**:
+  *Brick Wall 04*, *Brushed Concrete 03*, *Concrete Tiles*, and *Concrete Pavement 02* (`diff`, `nor_gl`, `rough`, `ao`) — [Poly Haven](https://polyhaven.com/textures) (License: CC0 1.0 Universal)
 
 ## User-Provided 3D Vehicle Model
 - **Koenigsegg Sports Coupe (`public/models/cars/Koenigsegg.glb`)**:

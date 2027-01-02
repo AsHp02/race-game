@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { BARRIER_HALF_WIDTH, TrackSpline, getZoneAtProgress } from './spline';
 import { buildShibuyaCity } from './shibuyaCity';
+import { buildShowcaseShibuyaBlock } from './shibuyaBlock';
 import { buildMountFuji, buildSakuraTrees, buildTerrainAndWater } from './natureLandmarks';
 
 export interface ScenerySystem {
   group: THREE.Group;
   startLightMaterials: THREE.MeshStandardMaterial[];
+  reflectionSkipObjects: THREE.Object3D[];
   update(dt: number, playerPos: THREE.Vector3, lapProgress: number): void;
   setPetalCount(count: number): void;
 }
@@ -108,36 +110,60 @@ function createVendingTexture(accentHex: string): THREE.CanvasTexture {
   return tex;
 }
 
-function createChevronTexture(): THREE.CanvasTexture {
+function createChevronTexture(direction: 'left' | 'right'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
+  canvas.width = 256;
+  canvas.height = 176;
   const ctx = canvas.getContext('2d')!;
-  ctx.fillStyle = '#facc15';
-  ctx.fillRect(0, 0, 128, 128);
+
+  // Vivid Japanese highway chevron yellow-amber background + bold black/white contrast border
+  ctx.fillStyle = '#fde047';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
   ctx.strokeStyle = '#0f172a';
-  ctx.lineWidth = 22;
-  ctx.beginPath();
-  ctx.moveTo(32, 20);
-  ctx.lineTo(86, 64);
-  ctx.lineTo(32, 108);
-  ctx.stroke();
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, canvas.width - 14, canvas.height - 14);
+
+  ctx.strokeStyle = '#fef9c3';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(16, 16, canvas.width - 32, canvas.height - 32);
+
+  // Bold black double chevrons pointing cleanly LEFT or RIGHT
+  ctx.strokeStyle = '#090d16';
+  ctx.lineWidth = 28;
+  ctx.lineCap = 'square';
+  ctx.lineJoin = 'miter';
+
+  const drawArrow = (cx: number) => {
+    const dx = direction === 'right' ? 36 : -36;
+    ctx.beginPath();
+    ctx.moveTo(cx - dx, 36);
+    ctx.lineTo(cx + dx, 88);
+    ctx.lineTo(cx - dx, 140);
+    ctx.stroke();
+  };
+  drawArrow(78);
+  drawArrow(168);
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
+export function buildJapaneseScenery(spline: TrackSpline, maxAniso = 4): ScenerySystem {
   const group = new THREE.Group();
   const rand = createSeededRandom(2026);
   const startLightMaterials: THREE.MeshStandardMaterial[] = [];
+  const reflectionSkipObjects: THREE.Object3D[] = [];
 
   // 1. Textured Grass Terrain, Gravel Shoulders, Stone Paths & Lakeside Water
   const terrainWater = buildTerrainAndWater(spline);
   group.add(terrainWater.group);
 
-  // Monumental Snow-Capped Mount Fuji & Distant Mountain Ring
-  group.add(buildMountFuji());
+  // Monumental Snow-Capped Mount Fuji + Mirror Lake Reflection & Distant Mountain Ring
+  const fujiSystem = buildMountFuji();
+  group.add(fujiSystem.group);
+  reflectionSkipObjects.push(...fujiSystem.reflectionSkipObjects);
 
   const ridgeMat = new THREE.MeshStandardMaterial({
     color: 0x2b2338,
@@ -154,8 +180,8 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     const dist = 1180 + rand() * 220;
     const sx = Math.cos(a) * dist;
     const sz = Math.sin(a) * dist - 60;
-    // Keep sightline in front of Mount Fuji clear
-    if (sx < -420 && Math.abs(sz - 95) < 460) continue;
+    // Keep wide panoramic sightline across the lake to Mount Fuji completely clear
+    if (sx < -420 && Math.abs(sz + 55) < 760) continue;
     const hScale = 0.65 + rand() * 0.75;
     dummy.position.set(sx, 18 * hScale, sz);
     dummy.rotation.set(0, rand() * Math.PI, 0);
@@ -217,6 +243,11 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
   group.add(gantry);
 
   // 3. Collect placement transforms by zone
+  const vTex = createVendingTexture('#0ea5e9');
+  const showcaseBlock = buildShowcaseShibuyaBlock(spline, maxAniso, vTex);
+  group.add(showcaseBlock.group);
+  reflectionSkipObjects.push(...showcaseBlock.reflectionSkipObjects);
+
   group.add(buildShibuyaCity(spline));
 
   const streetLampTransforms: { pos: THREE.Vector3; yaw: number }[] = [];
@@ -226,7 +257,8 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
   const stoneLanternTransforms: { pos: THREE.Vector3; yaw: number }[] = [];
   const toriiTransforms: { pos: THREE.Vector3; yaw: number }[] = [];
   const cedarTransforms: { pos: THREE.Vector3; scale: number }[] = [];
-  const chevronTransforms: { pos: THREE.Vector3; yaw: number }[] = [];
+  const chevronLeftTransforms: { pos: THREE.Vector3; yaw: number }[] = [];
+  const chevronRightTransforms: { pos: THREE.Vector3; yaw: number }[] = [];
 
   // Streetlamps in Neon City & Lakeside
   const lampSpacing = 26;
@@ -265,9 +297,10 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     }
   }
 
-  // Vending machines in Neon City
+  // Vending machines in Neon City (outside showcase block which places convenience-store machines)
   for (let i = 0; i < 16; i++) {
     const t = 0.02 + (i / 16) * 0.24;
+    if (t >= 0.006 && t <= 0.115) continue;
     const s = spline.getSampleAtProgress(t);
     const yaw = Math.atan2(s.tangent.x, s.tangent.z);
     const side = i % 2 === 0 ? 1 : -1;
@@ -325,15 +358,22 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     }
   }
 
-  // Road Curve Chevron Signs on high-curvature bends across all zones
-  for (let i = 0; i < spline.samples.length; i += 14) {
+  // Road Curve Chevron Signs on bends across all zones — placed on the outside edge, facing oncoming traffic
+  for (let i = 0; i < spline.samples.length; i += 12) {
     const s = spline.samples[i];
-    if (Math.abs(s.curvature) > 0.011) {
-      const outsideSide = s.curvature > 0 ? 1 : -1;
-      const pos = s.point.clone().addScaledVector(s.right, outsideSide * (BARRIER_HALF_WIDTH + 0.95));
-      if (isClearOfTrack(pos, spline, BARRIER_HALF_WIDTH + 0.4)) {
+    if (Math.abs(s.curvature) > 0.008) {
+      const isLeftTurn = s.curvature > 0;
+      const outsideSide = isLeftTurn ? 1 : -1;
+      const pos = s.point.clone().addScaledVector(s.right, outsideSide * (BARRIER_HALF_WIDTH + 0.8));
+      if (isClearOfTrack(pos, spline, BARRIER_HALF_WIDTH + 0.45)) {
         const yaw = Math.atan2(s.tangent.x, s.tangent.z);
-        chevronTransforms.push({ pos, yaw: outsideSide > 0 ? yaw + Math.PI : yaw });
+        // Face back toward approaching drivers, angled slightly inward toward the racing lane
+        const faceYaw = yaw + Math.PI - outsideSide * 0.24;
+        if (isLeftTurn) {
+          chevronLeftTransforms.push({ pos, yaw: faceYaw });
+        } else {
+          chevronRightTransforms.push({ pos, yaw: faceYaw });
+        }
       }
     }
   }
@@ -446,9 +486,8 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     }
   }
 
-  // 7. Instanced Vending Machines
+  // 7. Instanced Vending Machines (outside showcase block)
   if (vendingTransforms.length > 0) {
-    const vTex = createVendingTexture('#0ea5e9');
     const vMat = new THREE.MeshStandardMaterial({
       map: vTex,
       emissiveMap: vTex,
@@ -628,41 +667,74 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     group.add(cTrunks, cTiers);
   }
 
-  // 11. Curve Chevron Road Signs
-  if (chevronTransforms.length > 0) {
-    const cTex = createChevronTexture();
+  // 11. High-Visibility Curve Chevron Road Signs (directional left/right + dark backing + twin posts)
+  const buildChevronBatch = (
+    transforms: { pos: THREE.Vector3; yaw: number }[],
+    direction: 'left' | 'right',
+  ) => {
+    if (transforms.length === 0) return;
+    const cTex = createChevronTexture(direction);
+    cTex.anisotropy = Math.min(8, maxAniso);
     const cMat = new THREE.MeshStandardMaterial({
       map: cTex,
       emissiveMap: cTex,
-      emissive: 0xfacc15,
-      emissiveIntensity: 0.45,
-      roughness: 0.4,
-      side: THREE.DoubleSide,
+      emissive: 0xfde047,
+      emissiveIntensity: 1.05,
+      roughness: 0.28,
+      metalness: 0.1,
     });
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.6, roughness: 0.4 });
-    const boardGeo = new THREE.PlaneGeometry(1.4, 1.4);
-    const postGeo = new THREE.CylinderGeometry(0.06, 0.06, 2.2, 6);
+    const backMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      metalness: 0.65,
+      roughness: 0.45,
+    });
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      metalness: 0.72,
+      roughness: 0.34,
+    });
 
-    const boards = new THREE.InstancedMesh(boardGeo, cMat, chevronTransforms.length);
-    const posts = new THREE.InstancedMesh(postGeo, postMat, chevronTransforms.length);
-    boards.castShadow = true;
+    const boardGeo = new THREE.PlaneGeometry(2.2, 1.5);
+    const backingGeo = new THREE.BoxGeometry(2.28, 1.58, 0.08);
+    const postGeo = new THREE.CylinderGeometry(0.065, 0.075, 2.95, 8);
+
+    const boards = new THREE.InstancedMesh(boardGeo, cMat, transforms.length);
+    const backings = new THREE.InstancedMesh(backingGeo, backMat, transforms.length);
+    const posts = new THREE.InstancedMesh(postGeo, postMat, transforms.length);
+    backings.castShadow = true;
     posts.castShadow = true;
+    posts.receiveShadow = true;
 
-    chevronTransforms.forEach((ch, idx) => {
-      dummy.position.set(ch.pos.x, 1.75, ch.pos.z);
+    transforms.forEach((ch, idx) => {
+      const fwdX = Math.sin(ch.yaw);
+      const fwdZ = Math.cos(ch.yaw);
+
+      // Front illuminated chevron face slightly proud of steel backing plate
+      dummy.position.set(ch.pos.x + fwdX * 0.048, 2.55, ch.pos.z + fwdZ * 0.048);
       dummy.rotation.set(0, ch.yaw, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
       boards.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(ch.pos.x, 1.1, ch.pos.z);
+      dummy.position.set(ch.pos.x, 2.55, ch.pos.z);
+      dummy.updateMatrix();
+      backings.setMatrixAt(idx, dummy.matrix);
+
+      dummy.position.set(ch.pos.x, 1.48, ch.pos.z);
       dummy.updateMatrix();
       posts.setMatrixAt(idx, dummy.matrix);
     });
     boards.instanceMatrix.needsUpdate = true;
+    backings.instanceMatrix.needsUpdate = true;
     posts.instanceMatrix.needsUpdate = true;
-    group.add(boards, posts);
-  }
+    boards.computeBoundingSphere();
+    backings.computeBoundingSphere();
+    posts.computeBoundingSphere();
+    group.add(boards, backings, posts);
+  };
+
+  buildChevronBatch(chevronLeftTransforms, 'left');
+  buildChevronBatch(chevronRightTransforms, 'right');
 
   // 12. Falling Cherry Blossom Petals (follow player volume)
   const maxPetals = 1000;
@@ -676,6 +748,7 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
   });
   const petalMesh = new THREE.InstancedMesh(petalGeo, petalMat, maxPetals);
   petalMesh.frustumCulled = false;
+  petalMesh.userData.noAO = true;
 
   const petalOffsets = new Float32Array(maxPetals * 3);
   const petalSpeeds = new Float32Array(maxPetals * 3);
@@ -694,6 +767,7 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
   return {
     group,
     startLightMaterials,
+    reflectionSkipObjects,
     setPetalCount(count: number) {
       activePetals = Math.min(maxPetals, Math.max(0, count));
       petalMesh.count = activePetals;
@@ -701,6 +775,7 @@ export function buildJapaneseScenery(spline: TrackSpline): ScenerySystem {
     update(dt: number, playerPos: THREE.Vector3, lapProgress: number) {
       elapsed += dt;
       terrainWater.updateWater(dt);
+      fujiSystem.update(dt);
       // Petals fall ONLY while driving through the cherry blossom trees area (0.28..0.54)
       let zoneWeight = 0;
       if (lapProgress >= 0.285 && lapProgress <= 0.535) {

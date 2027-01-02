@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BARRIER_HALF_WIDTH, TrackSpline } from './spline';
 import { createRibbonGeometry } from './roadMesh';
 
@@ -322,33 +322,69 @@ export function buildTerrainAndWater(spline: TrackSpline): {
   const seawallMat = new THREE.MeshStandardMaterial({ color: 0x57534e, roughness: 0.85 });
   buildZoneStrip(0.73, 0.93, BARRIER_HALF_WIDTH + 2.4, BARRIER_HALF_WIDTH + 3.2, -0.02, 1 / 5, seawallMat);
 
-  // 3. Rippled Reflective Lake Right Beside the Lakeside Road
+  // 3. Single Seamless Mirror-Calm Lake Fuji (Zero overlapping water strips + crisp Sakasa-Fuji sky mirror)
   const waterNormal = createWaterNormalTexture();
-  waterNormal.repeat.set(36, 36);
+  waterNormal.repeat.set(30, 30);
   const lakeMat = new THREE.MeshStandardMaterial({
-    color: 0x24425c,
-    metalness: 0.9,
-    roughness: 0.1,
+    color: 0x3b6cb5,
+    metalness: 0.68,
+    roughness: 0.09,
     normalMap: waterNormal,
-    normalScale: new THREE.Vector2(0.32, 0.32),
-    envMapIntensity: 1.9,
+    normalScale: new THREE.Vector2(0.018, 0.045),
+    envMapIntensity: 0.72,
+    transparent: true,
+    opacity: 0.2,
+    depthWrite: false,
   });
 
-  // Main wide Lake Fuji basin
-  const lakeBasin = new THREE.Mesh(new THREE.PlaneGeometry(1850, 1150), lakeMat);
-  lakeBasin.rotation.x = -Math.PI / 2;
-  lakeBasin.position.set(-1150, -0.16, -20);
-  lakeBasin.receiveShadow = true;
-  group.add(lakeBasin);
+  // Reflected sky gradient basin floor beneath the translucent lake surface & Inverted Fuji
+  const lakeSkyMirrorMat = new THREE.ShaderMaterial({
+    fog: false,
+    depthWrite: true,
+    uniforms: {
+      nearCol: { value: new THREE.Color(0x2d62ba) },
+      midCol: { value: new THREE.Color(0x6494d8) },
+      farCol: { value: new THREE.Color(0xc5aed0) },
+    },
+    vertexShader: `
+      varying vec3 vLakePos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vLakePos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 nearCol;
+      uniform vec3 midCol;
+      uniform vec3 farCol;
+      varying vec3 vLakePos;
+      void main() {
+        float t = clamp((-vLakePos.x - 240.0) / 1400.0, 0.0, 1.0);
+        vec3 col = mix(nearCol, midCol, smoothstep(0.0, 0.42, t));
+        col = mix(col, farCol, smoothstep(0.40, 0.95, t));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  const lakeSkyMirror = new THREE.Mesh(new THREE.PlaneGeometry(2300, 1600), lakeSkyMirrorMat);
+  lakeSkyMirror.rotation.x = -Math.PI / 2;
+  lakeSkyMirror.position.set(-1290, -280, -35);
+  lakeSkyMirror.userData.noAO = true;
+  group.add(lakeSkyMirror);
 
-  // Shoreline water strip hugging right against the lakeside stone seawall (+10.8m .. +120m)
-  buildZoneStrip(0.72, 0.93, BARRIER_HALF_WIDTH + 3.0, BARRIER_HALF_WIDTH + 130, -0.145, 1 / 25, lakeMat);
+  // Single continuous water plane extending cleanly under the seawall (-140 westwards; infield grass covers east)
+  const lakeBasin = new THREE.Mesh(new THREE.PlaneGeometry(2250, 1500), lakeMat);
+  lakeBasin.rotation.x = -Math.PI / 2;
+  lakeBasin.position.set(-1265, -0.146, -35);
+  lakeBasin.userData.noAO = true;
+  group.add(lakeBasin);
 
   return {
     group,
     updateWater(dt: number) {
-      waterNormal.offset.x = (waterNormal.offset.x + dt * 0.018) % 1;
-      waterNormal.offset.y = (waterNormal.offset.y + dt * 0.012) % 1;
+      waterNormal.offset.x = (waterNormal.offset.x + dt * 0.005) % 1;
+      waterNormal.offset.y = (waterNormal.offset.y + dt * 0.003) % 1;
     },
   };
 }
@@ -486,74 +522,257 @@ export function buildSakuraTrees(
 }
 
 /**
- * Builds a monumental, snow-capped Mount Fuji landmark visible across much of the lap.
+ * Builds the iconic wide, flat-topped snow-capped Mount Fuji with alpenglow shading,
+ * far pine shoreline foothills & village lights, and a mirrored Sakasa-Fuji lake reflection.
  */
-export function buildMountFuji(): THREE.Mesh {
-  const radialSegs = 96;
-  const heightSegs = 40;
-  const baseRadius = 420;
-  const peakHeight = 325;
+export function buildMountFuji(): {
+  group: THREE.Group;
+  reflectionSkipObjects: THREE.Object3D[];
+  update(dt: number): void;
+} {
+  const group = new THREE.Group();
+  const reflectionSkipObjects: THREE.Object3D[] = [];
 
-  const geo = new THREE.ConeGeometry(baseRadius, peakHeight, radialSegs, heightSegs, true);
-  geo.translate(0, peakHeight * 0.5, 0);
+  const radialSegs = 128;
+  const heightSegs = 48;
+  const topRadius = 92;
+  const baseRadius = 680;
+  const peakHeight = 242;
+
+  // Sweeping truncated volcanic cone + Hoeizan shoulder bulge + radial snow gullies
+  const rawGeo = new THREE.CylinderGeometry(topRadius, baseRadius, peakHeight, radialSegs, heightSegs, true);
+  rawGeo.translate(0, peakHeight * 0.5, 0);
+  // Weld UV seam vertices so computeVertexNormals produces zero vertical seam crease
+  rawGeo.deleteAttribute('uv');
+  rawGeo.deleteAttribute('normal');
+  const geo = mergeVertices(rawGeo, 1e-3);
+  rawGeo.dispose();
 
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
-  const cBase = new THREE.Color(0x2a243d);
-  const cMid = new THREE.Color(0x52425f);
-  const cSnow = new THREE.Color(0xfff5ec);
+  const reflColors = new Float32Array(pos.count * 3);
+
+  const cForest = new THREE.Color(0x1e2b3c);
+  const cLowerRock = new THREE.Color(0x3a324f);
+  const cMidVolcanic = new THREE.Color(0x6e3f4e);
+  const cWarmSnow = new THREE.Color(0xffdac9); // Alpenglow peach-rose sunlit snow
+  const cCoolSnow = new THREE.Color(0x8aa1d1); // Cool periwinkle-violet shaded snow grooves
+  const cWaterTint = new THREE.Color(0x5b7ab8);
   const tmpColor = new THREE.Color();
 
   for (let i = 0; i < pos.count; i++) {
     let x = pos.getX(i);
-    let y = pos.getY(i);
+    const y = pos.getY(i);
     let z = pos.getZ(i);
 
     const hNorm = THREE.MathUtils.clamp(y / peakHeight, 0, 1);
     const angle = Math.atan2(z, x);
 
-    // Classic Mount Fuji concave volcanic profile + subtle radial gullies
-    const flare = 1 + Math.pow(1 - hNorm, 1.4) * 0.36;
-    const ridge =
-      1 +
-      Math.sin(angle * 8 + hNorm * 2.5) * 0.03 * (1 - hNorm * 0.45) +
-      Math.cos(angle * 13) * 0.014;
-    x *= flare * ridge;
-    z *= flare * ridge;
+    const currentR = Math.hypot(x, z) || 1;
+    const concaveR = THREE.MathUtils.lerp(topRadius, baseRadius, Math.pow(1 - hNorm, 1.65));
 
-    if (hNorm > 0.945) {
-      y = peakHeight * 0.95;
-    }
+    // Classic Hoeizan shoulder bulge on the flank
+    const angDiff = Math.atan2(Math.sin(angle + 0.92), Math.cos(angle + 0.92));
+    const hoei =
+      Math.exp(-(angDiff * angDiff) / 0.14) *
+      Math.exp(-Math.pow((hNorm - 0.34) / 0.18, 2)) *
+      54;
+
+    // Radial volcanic gullies & ridge flutes descending from crater rim
+    const gullyWave = Math.sin(angle * 15 + Math.sin(hNorm * 3.5) * 0.35);
+    const ridgeFactor =
+      1 +
+      gullyWave * 0.028 * (1 - hNorm * 0.35) +
+      Math.cos(angle * 27) * 0.014 * (1 - hNorm * 0.25);
+
+    const targetR = (concaveR + hoei) * ridgeFactor;
+    const scaleR = targetR / currentR;
+    x *= scaleR;
+    z *= scaleR;
     pos.setXYZ(i, x, y, z);
 
-    // Snow cap with natural gully fingers descending the upper cone
+    // Sunlit alpenglow gradient across sun-facing slopes vs cool blue-violet grooves
+    const sunAngleDiff = Math.atan2(Math.sin(angle - 0.38), Math.cos(angle - 0.38));
+    const sunFace = THREE.MathUtils.clamp(Math.cos(sunAngleDiff) * 0.65 + 0.42 + gullyWave * 0.18, 0, 1);
+
     const snowThreshold =
-      0.56 +
-      Math.sin(angle * 9) * 0.055 +
-      Math.cos(angle * 6) * 0.035 +
-      Math.sin(angle * 17) * 0.02;
+      0.47 +
+      gullyWave * 0.058 +
+      Math.cos(angle * 7) * 0.032 +
+      Math.sin(angle * 27) * 0.018;
+
+    const snowCol = cCoolSnow.clone().lerp(cWarmSnow, sunFace);
+    const rockCol = cLowerRock.clone().lerp(cMidVolcanic, THREE.MathUtils.clamp(sunFace * 0.85 + 0.15, 0, 1));
+
     if (hNorm > snowThreshold) {
-      const snowMix = THREE.MathUtils.smoothstep(hNorm, snowThreshold, snowThreshold + 0.07);
-      tmpColor.copy(cMid).lerp(cSnow, snowMix);
+      const snowMix = THREE.MathUtils.smoothstep(hNorm, snowThreshold, snowThreshold + 0.075);
+      tmpColor.copy(rockCol).lerp(snowCol, snowMix);
+    } else if (hNorm > 0.16) {
+      tmpColor.copy(cForest).lerp(rockCol, THREE.MathUtils.smoothstep(hNorm, 0.16, 0.42));
     } else {
-      tmpColor.copy(cBase).lerp(cMid, THREE.MathUtils.smoothstep(hNorm, 0.0, 0.52));
+      tmpColor.copy(cForest);
     }
+
     colors[i * 3] = tmpColor.r;
     colors[i * 3 + 1] = tmpColor.g;
     colors[i * 3 + 2] = tmpColor.b;
+
+    const rCol = tmpColor.clone().lerp(cWaterTint, 0.16);
+    reflColors[i * 3] = rCol.r;
+    reflColors[i * 3 + 1] = rCol.g;
+    reflColors[i * 3 + 2] = rCol.b;
   }
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
 
-  const mat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 0.88,
+  // Subtle recessed crater top cap so summit looks solidly sculpted from high angles
+  const craterGeo = new THREE.CircleGeometry(topRadius * 1.02, 48);
+  craterGeo.rotateX(-Math.PI / 2);
+  craterGeo.translate(0, peakHeight - 4, 0);
+  const craterMat = new THREE.MeshStandardMaterial({
+    color: 0xe6cbbd,
+    roughness: 0.92,
     metalness: 0.02,
+    emissive: 0x332028,
+    emissiveIntensity: 0.28,
+    fog: false,
   });
 
-  const fuji = new THREE.Mesh(geo, mat);
-  // Placed far across the wide lake so the full snow-capped peak sits in view across the water
-  fuji.position.set(-1240, -4, 140);
-  return fuji;
+  // fog: false keeps Mount Fuji crisp, deep & alpenglow-rich across the lake (matches reference photo!)
+  const fujiMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.9,
+    metalness: 0.02,
+    emissive: 0x2c1b24,
+    emissiveIntensity: 0.4,
+    fog: false,
+  });
+
+  const fujiX = -1260;
+  const fujiZ = -105;
+
+  const fuji = new THREE.Mesh(geo, fujiMat);
+  fuji.position.set(fujiX, -2, fujiZ);
+  const crater = new THREE.Mesh(craterGeo, craterMat);
+  crater.position.set(fujiX, -2, fujiZ);
+  group.add(fuji, crater);
+
+  // Far pine shoreline ridge along base of Fuji + tiny warm lakeside town lights
+  const shoreWidth = 1640;
+  const shoreSegs = 80;
+  const shoreGeo = new THREE.PlaneGeometry(shoreWidth, 95, shoreSegs, 4);
+  shoreGeo.rotateX(-Math.PI / 2);
+  const sPos = shoreGeo.attributes.position;
+  for (let i = 0; i < sPos.count; i++) {
+    const sx = sPos.getX(i);
+    const sz = sPos.getZ(i);
+    const edgeFade = 1 - Math.pow(Math.abs(sx) / (shoreWidth * 0.5), 2);
+    const ridgeH =
+      (sz > -22 && sz < 22 ? 14 + Math.sin(sx * 0.02) * 5 + Math.cos(sx * 0.05) * 3 : 2) *
+      Math.max(0.15, edgeFade);
+    sPos.setY(i, Math.max(0, ridgeH));
+  }
+  shoreGeo.computeVertexNormals();
+  const shoreMat = new THREE.MeshStandardMaterial({
+    color: 0x162230,
+    roughness: 0.95,
+    metalness: 0.02,
+    fog: false,
+  });
+  const farShoreRidge = new THREE.Mesh(shoreGeo, shoreMat);
+  farShoreRidge.rotation.y = Math.PI / 2;
+  farShoreRidge.position.set(-660, -0.2, fujiZ);
+  group.add(farShoreRidge);
+
+  // Tiny warm lakeshore town lights along far water edge
+  const rand = createSeededRandom(4099);
+  const lightGeo = new THREE.BoxGeometry(1.4, 1.1, 1.4);
+  const lightMat = new THREE.MeshBasicMaterial({ color: 0xffe4b5, fog: false });
+  const shoreLights = new THREE.InstancedMesh(lightGeo, lightMat, 110);
+  const lDummy = new THREE.Object3D();
+  for (let i = 0; i < 110; i++) {
+    lDummy.position.set(-615 + rand() * 8, 0.7 + rand() * 1.4, fujiZ + (rand() - 0.5) * 980);
+    lDummy.scale.setScalar(0.7 + rand() * 0.8);
+    lDummy.updateMatrix();
+    shoreLights.setMatrixAt(i, lDummy.matrix);
+  }
+  shoreLights.instanceMatrix.needsUpdate = true;
+  shoreLights.computeBoundingSphere();
+  shoreLights.userData.noAO = true;
+  group.add(shoreLights);
+
+  // Inverted Mount Fuji ("Sakasa-Fuji") reflected crisply in the lake with calm micro-shimmer
+  const reflGeo = geo.clone();
+  reflGeo.setAttribute('color', new THREE.BufferAttribute(reflColors, 3));
+
+  const reflTimeUniform = { value: 0 };
+  const fujiReflMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    side: THREE.BackSide,
+    fog: false,
+    transparent: true,
+    opacity: 0.96,
+  });
+  fujiReflMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uReflTime = reflTimeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        uniform float uReflTime;
+        varying float vReflDepth;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vec4 wPosR = modelMatrix * vec4(transformed, 1.0);
+        float depthFactor = clamp(-wPosR.y / 250.0, 0.0, 1.0);
+        float wave = sin(wPosR.y * 0.35 + uReflTime * 1.2) * cos(wPosR.z * 0.05 + uReflTime * 0.7);
+        transformed.z += wave * (0.9 + depthFactor * 2.8);
+        vReflDepth = depthFactor;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying float vReflDepth;`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.40, 0.54, 0.78), vReflDepth * 0.24);`,
+      );
+  };
+  fujiReflMat.customProgramCacheKey = () => 'sakasa-fuji-shimmer-v2';
+
+  const fujiReflection = new THREE.Mesh(reflGeo, fujiReflMat);
+  fujiReflection.position.set(fujiX, 1.71, fujiZ);
+  fujiReflection.scale.set(1, -1, 1);
+  fujiReflection.userData.noAO = true;
+  fujiReflection.userData.reflectionLOD = 'hide';
+  reflectionSkipObjects.push(fujiReflection);
+
+  const shoreReflMat = new THREE.MeshBasicMaterial({
+    color: 0x1d2b3e,
+    side: THREE.BackSide,
+    fog: false,
+  });
+  const shoreReflection = new THREE.Mesh(shoreGeo, shoreReflMat);
+  shoreReflection.rotation.y = Math.PI / 2;
+  shoreReflection.position.set(-660, -0.29, fujiZ);
+  shoreReflection.scale.set(1, -1, 1);
+  shoreReflection.userData.noAO = true;
+  shoreReflection.userData.reflectionLOD = 'hide';
+  reflectionSkipObjects.push(shoreReflection);
+
+  group.add(fujiReflection, shoreReflection);
+
+  return {
+    group,
+    reflectionSkipObjects,
+    update(dt: number) {
+      reflTimeUniform.value += dt;
+    },
+  };
 }

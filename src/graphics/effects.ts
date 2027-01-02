@@ -120,6 +120,7 @@ export class TireMarksSystem {
 
     this.mesh = new THREE.Mesh(this.geometry, mat);
     this.mesh.frustumCulled = false;
+    this.mesh.userData.noAO = true;
     scene.add(this.mesh);
 
     // Drift smoke InstancedMesh
@@ -134,6 +135,7 @@ export class TireMarksSystem {
     });
     this.smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, maxSmoke);
     this.smokeMesh.frustumCulled = false;
+    this.smokeMesh.userData.noAO = true;
     this.smokeMesh.count = 0;
     for (let i = 0; i < maxSmoke; i++) {
       this.smokeParticles.push({
@@ -378,6 +380,7 @@ export class SparksSystem {
     });
     this.mesh = new THREE.InstancedMesh(geo, mat, maxParticles);
     this.mesh.frustumCulled = false;
+    this.mesh.userData.noAO = true;
     this.mesh.count = 0;
 
     for (let i = 0; i < maxParticles; i++) {

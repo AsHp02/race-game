@@ -29,6 +29,7 @@ export interface RaceSnapshot {
   totalRaceMs: number;
   lapSplitsMs: number[];
   isNewBestLap: boolean;
+  endedEarlyByOpponents: boolean;
   toastText: string;
 }
 
@@ -73,6 +74,7 @@ export class RaceManager {
   raceElapsedMs = 0;
   currentLapStartMs = 0;
   lapSplitsMs: number[] = [];
+  endedEarlyByOpponents = false;
 
   private toastText = '';
   private toastTimer = 0;
@@ -94,6 +96,7 @@ export class RaceManager {
     this.currentLapStartMs = 0;
     this.lapSplitsMs = [];
     this.isNewBestLap = false;
+    this.endedEarlyByOpponents = false;
     this.toastText = '';
     this.toastTimer = 0;
   }
@@ -179,6 +182,17 @@ export class RaceManager {
             if (r.isPlayer) {
               this.phase = 'finished';
               callbacks.onLapComplete?.(true);
+              break;
+            } else {
+              const allOthersFinished =
+                this.racers.some((rc) => !rc.isPlayer) &&
+                this.racers.every((rc) => rc.isPlayer || rc.finished);
+              if (allOthersFinished) {
+                this.endedEarlyByOpponents = true;
+                this.phase = 'finished';
+                callbacks.onLapComplete?.(true);
+                break;
+              }
             }
           } else {
             r.lap++;
@@ -230,6 +244,7 @@ export class RaceManager {
       totalRaceMs: this.raceElapsedMs,
       lapSplitsMs: [...this.lapSplitsMs],
       isNewBestLap: this.isNewBestLap,
+      endedEarlyByOpponents: this.endedEarlyByOpponents,
       toastText: this.toastText,
     };
   }

@@ -262,6 +262,7 @@ export function createSportsCoupe(options: CarVisualOptions): CarVisualRig {
   );
   contactShadow.rotation.x = -Math.PI / 2;
   contactShadow.position.y = 0.022;
+  contactShadow.userData.noAO = true;
   root.add(contactShadow);
 
   return {
