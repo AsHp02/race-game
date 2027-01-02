@@ -120,7 +120,7 @@ export interface RoadBuildResult {
   roadMaterial: THREE.MeshStandardMaterial;
 }
 
-export function buildRoadMesh(spline: TrackSpline): RoadBuildResult {
+export function buildRoadMesh(spline: TrackSpline, maxAniso = 4): RoadBuildResult {
   const group = new THREE.Group();
 
   const roadCanvas = createRoadMarkingsCanvas();
@@ -128,13 +128,13 @@ export function buildRoadMesh(spline: TrackSpline): RoadBuildResult {
   map.wrapS = THREE.ClampToEdgeWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.colorSpace = THREE.SRGBColorSpace;
-  map.anisotropy = 8;
+  map.anisotropy = Math.min(8, maxAniso);
 
   const roadMaterial = new THREE.MeshStandardMaterial({
     map,
-    roughness: 0.84,
-    metalness: 0.03,
-    envMapIntensity: 0.45,
+    roughness: 0.9,
+    metalness: 0.02,
+    envMapIntensity: 0.18,
     normalScale: new THREE.Vector2(0.95, 0.95),
   });
 
@@ -155,7 +155,7 @@ export function buildRoadMesh(spline: TrackSpline): RoadBuildResult {
   texLoader.load('/assets/asphalt_nor.jpg', (nor) => {
     nor.wrapS = THREE.RepeatWrapping;
     nor.wrapT = THREE.RepeatWrapping;
-    nor.anisotropy = 4;
+    nor.anisotropy = Math.min(8, maxAniso);
     roadMaterial.normalMap = nor;
     roadMaterial.needsUpdate = true;
   });
@@ -163,7 +163,7 @@ export function buildRoadMesh(spline: TrackSpline): RoadBuildResult {
   texLoader.load('/assets/asphalt_rough.jpg', (rough) => {
     rough.wrapS = THREE.RepeatWrapping;
     rough.wrapT = THREE.RepeatWrapping;
-    rough.anisotropy = 4;
+    rough.anisotropy = Math.min(8, maxAniso);
     roadMaterial.roughnessMap = rough;
     roadMaterial.roughness = 0.88;
     roadMaterial.needsUpdate = true;
@@ -231,8 +231,9 @@ export function buildRoadMesh(spline: TrackSpline): RoadBuildResult {
     new THREE.PlaneGeometry(ROAD_WIDTH - 0.6, 3.2),
     new THREE.MeshStandardMaterial({ map: checkerTex, roughness: 0.5 }),
   );
+  startLine.rotation.order = 'YXZ';
+  startLine.rotation.y = Math.atan2(startSample.tangent.x, startSample.tangent.z);
   startLine.rotation.x = -Math.PI / 2;
-  startLine.rotation.z = -Math.atan2(startSample.tangent.x, startSample.tangent.z);
   startLine.position.set(startSample.point.x, 0.012, startSample.point.z);
   startLine.receiveShadow = true;
   group.add(startLine);

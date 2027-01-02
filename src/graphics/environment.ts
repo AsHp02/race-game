@@ -23,10 +23,10 @@ function createClearGoldenSky(sunDir: THREE.Vector3): THREE.Mesh {
     fog: false,
     uniforms: {
       uSunDir: { value: sunDir.clone().normalize() },
-      topColor: { value: new THREE.Color(0x285596) },
-      midColor: { value: new THREE.Color(0x7ca6d1) },
-      horizonColor: { value: new THREE.Color(0xf6bd82) },
-      sunGlowColor: { value: new THREE.Color(0xffe7b8) },
+      topColor: { value: new THREE.Color(0x1856d6) },
+      midColor: { value: new THREE.Color(0x528ee4) },
+      horizonColor: { value: new THREE.Color(0xc7b1d1) },
+      sunGlowColor: { value: new THREE.Color(0xffdcb8) },
     },
     vertexShader: `
       varying vec3 vWorldPos;
@@ -115,29 +115,30 @@ export function setupGoldenHourEnvironment(
   renderer: THREE.WebGLRenderer,
   onEnvReady?: (envMap: THREE.Texture) => void,
 ): EnvironmentSystem {
-  // Natural golden-hour late-afternoon sunlight angle (~22 deg above horizon)
-  const sunDirection = new THREE.Vector3(-0.46, 0.38, -0.80).normalize();
+  // Low golden-hour sun from one side (~15 deg elevation) casting long diagonal shadows
+  const sunDirection = new THREE.Vector3(-0.74, 0.26, -0.62).normalize();
   const rand = createSeededRandom(7701);
 
   // Clean atmospheric fog that deepens slightly in mountain & nature zones
   const fog = new THREE.FogExp2(0x9fb0c7, 0.00028);
   scene.fog = fog;
 
-  // Natural blue-sky / warm-earth hemisphere fill so shadows remain readable and consistent
-  const hemiLight = new THREE.HemisphereLight(0xa3c9f5, 0x3f3936, 0.82);
+  // Restrained ambient hemisphere fill so shaded faces & cast shadows are clearly darker
+  const hemiLight = new THREE.HemisphereLight(0x8bb6e8, 0x221f26, 0.28);
   scene.add(hemiLight);
 
-  // Clear color-graded sky dome
+  // Clear color-graded sky dome (excluded from AO pass)
   const skyDome = createClearGoldenSky(sunDirection);
+  skyDome.userData.noAO = true;
   scene.add(skyDome);
 
-  // Layered drifting clouds across the sky
+  // Layered drifting clouds high in the upper sky (keeps distant Mount Fuji peak clean against blue sky)
   const cloudCount = 68;
   const cloudTex = createSoftCloudTexture();
   const cloudMat = new THREE.MeshBasicMaterial({
     map: cloudTex,
     transparent: true,
-    opacity: 0.78,
+    opacity: 0.72,
     depthWrite: false,
     fog: false,
     side: THREE.DoubleSide,
@@ -145,6 +146,7 @@ export function setupGoldenHourEnvironment(
   const cloudGeo = new THREE.PlaneGeometry(240, 120);
   const cloudMesh = new THREE.InstancedMesh(cloudGeo, cloudMat, cloudCount);
   cloudMesh.frustumCulled = false;
+  cloudMesh.userData.noAO = true;
 
   const cloudData: { angle: number; dist: number; y: number; scale: number; speed: number }[] = [];
   const dummy = new THREE.Object3D();
@@ -152,7 +154,7 @@ export function setupGoldenHourEnvironment(
     cloudData.push({
       angle: rand() * Math.PI * 2,
       dist: 680 + rand() * 820,
-      y: 210 + rand() * 170,
+      y: 330 + rand() * 190,
       scale: 0.8 + rand() * 1.4,
       speed: 0.0018 + rand() * 0.0022,
     });
@@ -171,21 +173,21 @@ export function setupGoldenHourEnvironment(
   const mistGeo = new THREE.PlaneGeometry(180, 62);
   const mistMesh = new THREE.InstancedMesh(mistGeo, mistMat, mistCount);
   mistMesh.frustumCulled = false;
+  mistMesh.userData.noAO = true;
 
   const mistCenters: { x: number; y: number; z: number; yaw: number; scale: number; phase: number }[] = [];
   for (let i = 0; i < mistCount; i++) {
-    // Cluster mist around Mount Fuji base, Lakeside shore, Torii forest & Sakura hills
-    const isFujiMist = i < 28;
-    const x = isFujiMist ? -1240 + (rand() - 0.5) * 760 : -520 + rand() * 980;
-    const z = isFujiMist ? 140 + (rand() - 0.5) * 760 : -460 + rand() * 520;
-    // Keep mist out of Shibuya downtown core
+    // Cluster mist softly along valley bases & sakura/torii forest (keep Mount Fuji's snowpeak clear!)
+    const isFujiValley = i < 20;
+    const x = isFujiValley ? -860 + (rand() - 0.5) * 320 : -520 + rand() * 980;
+    const z = isFujiValley ? -55 + (rand() - 0.5) * 760 : -460 + rand() * 520;
     const safeX = x > -60 && x < 240 && z > -240 && z < 320 ? x - 480 : x;
     mistCenters.push({
       x: safeX,
-      y: isFujiMist ? 28 + rand() * 52 : 10 + rand() * 18,
+      y: isFujiValley ? 4 + rand() * 10 : 10 + rand() * 18,
       z,
       yaw: rand() * Math.PI,
-      scale: isFujiMist ? 1.4 + rand() * 1.4 : 0.75 + rand() * 0.9,
+      scale: isFujiValley ? 1.1 + rand() * 0.9 : 0.75 + rand() * 0.9,
       phase: rand() * Math.PI * 2,
     });
   }
@@ -206,7 +208,8 @@ export function setupGoldenHourEnvironment(
       hdrTex = loadedHdr;
       envRT = pmrem.fromEquirectangular(loadedHdr);
       scene.environment = envRT.texture;
-      scene.environmentIntensity = 0.92;
+      // Keep IBL moderate so shaded sides and road shadows maintain strong contrast
+      scene.environmentIntensity = 0.36;
       onEnvReady?.(envRT.texture);
     },
     undefined,
@@ -247,9 +250,9 @@ export function setupGoldenHourEnvironment(
     }
     mistMesh.instanceMatrix.needsUpdate = true;
 
-    // Slightly denser atmospheric mist in nature/mountain zones than downtown Shibuya
-    const inNature = lapProgress >= 0.27 && lapProgress <= 0.96;
-    const targetDensity = inNature ? 0.00046 : 0.00026;
+    // Slightly deeper mist in forest zones, light crisp air at Lakeside so Mount Fuji & reflection stay clear
+    const inForest = lapProgress >= 0.27 && lapProgress < 0.74;
+    const targetDensity = inForest ? 0.00038 : 0.00020;
     fog.density = THREE.MathUtils.lerp(fog.density, targetDensity, Math.min(1, dt * 1.5));
   };
 

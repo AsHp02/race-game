@@ -41,11 +41,12 @@ async function main(): Promise<void> {
   const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.2, 2600);
 
   // Track & Scenery
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
   const spline = createCircuitSpline();
-  const road = buildRoadMesh(spline);
+  const road = buildRoadMesh(spline, maxAniso);
   scene.add(road.group);
 
-  const scenery = buildJapaneseScenery(spline);
+  const scenery = buildJapaneseScenery(spline, maxAniso);
   scene.add(scenery.group);
 
   // Tire skid marks & Crash sparks
@@ -102,18 +103,20 @@ async function main(): Promise<void> {
 
   resetRaceGrid();
 
-  // Graphics Systems
+  // Graphics Systems (attach planar reflection before CSM so both onBeforeCompile hooks chain cleanly)
   const carProbe = new CarReflectionProbe();
   const envSystem = setupGoldenHourEnvironment(scene, renderer, (envMap) => {
     allRigs.forEach((rig) => carProbe.applyToCar(rig, envMap));
   });
-  const shadowCtrl = new SunShadowController(scene, envSystem.sunDirection, initialPreset.shadowMapSize);
   const planarRefl = new PlanarReflectionSystem(
     window.innerWidth,
     window.innerHeight,
     initialPreset.planarScale,
   );
   planarRefl.attachToRoadMaterial(road.roadMaterial);
+
+  const shadowCtrl = new SunShadowController(scene, camera, envSystem.sunDirection, initialPreset.shadowMapSize);
+  shadowCtrl.registerScene(scene);
 
   const postProcess = new PostProcessPipeline(renderer, scene, camera, window.innerWidth, window.innerHeight);
 
@@ -131,7 +134,14 @@ async function main(): Promise<void> {
     planarRefl.resize(window.innerWidth, window.innerHeight, p.planarScale);
     carProbe.configure(p.cubeMapSize, p.cubeUpdateInterval);
     carProbe.applyToCar(playerCarRig, scene.environment);
-    postProcess.setBloomEnabled(p.bloomEnabled);
+    postProcess.configureQuality(
+      p.bloomEnabled,
+      p.aoEnabled,
+      p.aoScale,
+      p.aoSamples,
+      window.innerWidth,
+      window.innerHeight,
+    );
     postProcess.resize(window.innerWidth, window.innerHeight);
     scenery.setPetalCount(p.petalCount);
     menus?.syncQualityPills(level);
@@ -210,6 +220,7 @@ async function main(): Promise<void> {
     const p = QUALITY_PRESETS[currentQuality];
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
+    shadowCtrl.updateFrustums();
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, p.dprCap));
     renderer.setSize(window.innerWidth, window.innerHeight);
     planarRefl.resize(window.innerWidth, window.innerHeight, p.planarScale);
@@ -228,6 +239,7 @@ async function main(): Promise<void> {
   const hiddenInReflection: THREE.Object3D[] = [
     road.roadMesh,
     ...allRigs.map((r) => r.contactShadow),
+    ...scenery.reflectionSkipObjects,
   ];
 
   let lastTime = performance.now();
@@ -236,6 +248,7 @@ async function main(): Promise<void> {
   let fpsFrames = 0;
   let firstCubeCaptured = false;
   let menuOrbitAngle = 0;
+  let lastCsmFov = camera.fov;
 
   function updateStartGantryLights(phase: string, countdownStep: number): void {
     scenery.startLightMaterials.forEach((mat, i) => {
@@ -423,15 +436,16 @@ async function main(): Promise<void> {
       sparks.update(dt);
       tireMarks.updateSmoke(dt, camera.position);
     }
-    shadowCtrl.update(playerState.position);
 
-    // Audio
+    // Audio (idle & launch revving active during countdown as well as racing)
+    const gridThrottle =
+      snap.phase === 'countdown' && (keys.has('KeyW') || keys.has('ArrowUp')) ? 0.72 : playerThrottle;
     soundEngine.updateDriving(
       playerState.speed,
-      playerThrottle,
+      gridThrottle,
       playerState.isDrifting,
       playerState.slipAngle,
-      snap.phase === 'racing',
+      snap.phase === 'countdown' || snap.phase === 'racing',
     );
 
     // Camera + Screen Shake
@@ -504,6 +518,11 @@ async function main(): Promise<void> {
       camera.lookAt(camLook);
     }
     camera.updateMatrixWorld();
+    if (Math.abs(camera.fov - lastCsmFov) > 0.75) {
+      shadowCtrl.updateFrustums();
+      lastCsmFov = camera.fov;
+    }
+    shadowCtrl.update();
 
     carProbe.update(renderer, scene, playerCarRig, playerState.position, !firstCubeCaptured);
     firstCubeCaptured = true;

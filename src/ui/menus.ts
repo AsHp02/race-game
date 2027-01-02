@@ -1,4 +1,4 @@
-import { RaceSnapshot, formatTimeMs } from '../game/raceManager';
+import { RaceSnapshot, TOTAL_LAPS, formatTimeMs } from '../game/raceManager';
 import { QualityLevel } from '../types';
 
 export interface MenuCallbacks {
@@ -88,7 +88,7 @@ export class RaceMenus {
       <!-- Finish Screen -->
       <div id="finish-overlay" class="overlay-backdrop" style="display:none;">
         <div class="menu-card">
-          <div class="menu-eyebrow">CHECKERED FLAG</div>
+          <div id="finish-eyebrow" class="menu-eyebrow">CHECKERED FLAG</div>
           <h2 id="finish-place" class="menu-title">1ST PLACE!</h2>
           <div id="finish-record-badge" class="record-badge" style="display:none;">NEW BEST LAP SAVED!</div>
           <div class="finish-stats">
@@ -157,6 +157,11 @@ export class RaceMenus {
     }
 
     if (snap.phase === 'finished') {
+      const eyebrow = this.root.querySelector('#finish-eyebrow')!;
+      eyebrow.textContent = snap.endedEarlyByOpponents
+        ? 'RACE OVER — ALL RIVALS FINISHED'
+        : 'CHECKERED FLAG';
+
       const ord =
         snap.playerPosition === 1
           ? '1ST PLACE!'
@@ -173,9 +178,13 @@ export class RaceMenus {
       recBadge.style.display = snap.isNewBestLap ? 'inline-block' : 'none';
 
       const splitsEl = this.root.querySelector('#finish-splits')!;
-      splitsEl.innerHTML = snap.lapSplitsMs
-        .map((ms, i) => `<div><span>LAP ${i + 1}</span><strong>${formatTimeMs(ms)}</strong></div>`)
-        .join('');
+      const rows: string[] = [];
+      for (let i = 0; i < TOTAL_LAPS; i++) {
+        const ms = i < snap.lapSplitsMs.length ? snap.lapSplitsMs[i] : null;
+        const label = ms !== null ? formatTimeMs(ms) : 'DNF';
+        rows.push(`<div><span>LAP ${i + 1}</span><strong>${label}</strong></div>`);
+      }
+      splitsEl.innerHTML = rows.join('');
     }
   }
 }

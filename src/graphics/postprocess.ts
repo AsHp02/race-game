@@ -1,16 +1,20 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 export class PostProcessPipeline {
   private readonly composer: EffectComposer;
+  private readonly gtaoPass: GTAOPass;
   private readonly bloomPass: UnrealBloomPass;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private bloomEnabled = true;
+  private aoEnabled = true;
+  private aoScale = 0.5;
 
   // Lightweight 2D radial speed lines overlay
   private readonly speedCanvas: HTMLCanvasElement;
@@ -35,11 +39,44 @@ export class PostProcessPipeline {
     this.composer = new EffectComposer(renderer, rt);
     this.composer.addPass(new RenderPass(scene, camera));
 
+    // GTAO ambient occlusion in corners, recessed window frames, and kerbs
+    const aoW = Math.max(256, Math.floor(width * this.aoScale));
+    const aoH = Math.max(256, Math.floor(height * this.aoScale));
+    this.gtaoPass = new GTAOPass(scene, camera, aoW, aoH);
+    this.gtaoPass.output = GTAOPass.OUTPUT.Default;
+    this.gtaoPass.blendIntensity = 0.8;
+    this.gtaoPass.updateGtaoMaterial({
+      radius: 0.9,
+      distanceExponent: 1.65,
+      thickness: 1.0,
+      scale: 1.05,
+      samples: 8,
+    });
+    this.gtaoPass.updatePdMaterial({
+      rings: 1,
+      samples: 8,
+      radius: 6,
+    });
+
+    // Exclude sky dome, clouds, mist, contact shadows, skid marks & particles from AO G-buffer
+    const baseOverride = this.gtaoPass.overrideVisibility.bind(this.gtaoPass);
+    const cache = (this.gtaoPass as unknown as { _visibilityCache: Map<THREE.Object3D, boolean> })._visibilityCache;
+    this.gtaoPass.overrideVisibility = () => {
+      baseOverride();
+      scene.traverse((obj) => {
+        if (obj.userData?.noAO) {
+          if (!cache.has(obj)) cache.set(obj, obj.visible);
+          obj.visible = false;
+        }
+      });
+    };
+    this.composer.addPass(this.gtaoPass);
+
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      0.18, // reduced strength so sunlight specular doesn't wash out cars
-      0.35, // tight bloom radius around neon/lamps/tail lights
-      2.25, // high threshold so only bright HDR emissives bloom
+      0.16,
+      0.34,
+      2.35,
     );
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(new OutputPass());
@@ -65,21 +102,44 @@ export class PostProcessPipeline {
     }
   }
 
-  setBloomEnabled(enabled: boolean): void {
-    this.bloomEnabled = enabled;
-    this.bloomPass.enabled = enabled;
+  configureQuality(
+    bloomEnabled: boolean,
+    aoEnabled: boolean,
+    aoScale: number,
+    aoSamples: number,
+    width: number,
+    height: number,
+  ): void {
+    this.bloomEnabled = bloomEnabled;
+    this.bloomPass.enabled = bloomEnabled;
+    this.aoEnabled = aoEnabled;
+    this.aoScale = aoScale;
+    this.gtaoPass.enabled = aoEnabled;
+    if (aoEnabled) {
+      this.gtaoPass.updateGtaoMaterial({ samples: aoSamples });
+      this.gtaoPass.setSize(
+        Math.max(256, Math.floor(width * aoScale)),
+        Math.max(256, Math.floor(height * aoScale)),
+      );
+    }
   }
 
   resize(width: number, height: number): void {
     this.composer.setPixelRatio(this.renderer.getPixelRatio());
     this.composer.setSize(width, height);
     this.bloomPass.setSize(width, height);
+    if (this.aoEnabled) {
+      this.gtaoPass.setSize(
+        Math.max(256, Math.floor(width * this.aoScale)),
+        Math.max(256, Math.floor(height * this.aoScale)),
+      );
+    }
     this.speedCanvas.width = width;
     this.speedCanvas.height = height;
   }
 
   render(dt: number, speedRatio: number): void {
-    if (this.bloomEnabled) {
+    if (this.bloomEnabled || this.aoEnabled) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.camera);
@@ -93,7 +153,6 @@ export class PostProcessPipeline {
     const ctx = this.speedCtx;
     ctx.clearRect(0, 0, w, h);
 
-    // Fade in smoothly above ~125 km/h (speedRatio > 0.6)
     const intensity = THREE.MathUtils.smoothstep(speedRatio, 0.58, 0.98);
     if (intensity <= 0.01) return;
 

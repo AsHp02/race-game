@@ -1,61 +1,115 @@
 import * as THREE from 'three';
+import { CSM } from 'three/examples/jsm/csm/CSM.js';
 
-const SHADOW_FRUSTUM_HALF = 76;
-const SHADOW_DISTANCE = 175;
-
+/**
+ * Soft Cascaded Shadow Maps (CSM) controller.
+ * Provides crisp near-camera shadows for cars, poles, kerbs, and awnings
+ * while maintaining wide coverage for skyscrapers, trees, and torii gates.
+ */
 export class SunShadowController {
-  readonly light: THREE.DirectionalLight;
-  private readonly sunDir: THREE.Vector3;
+  readonly csm: CSM;
+  private readonly setupMaterials = new WeakSet<THREE.Material>();
   private mapSize: number;
 
-  constructor(scene: THREE.Scene, sunDirection: THREE.Vector3, initialSize: number) {
-    this.sunDir = sunDirection.clone().normalize();
+  constructor(
+    scene: THREE.Scene,
+    camera: THREE.PerspectiveCamera,
+    sunDirection: THREE.Vector3,
+    initialSize: number,
+  ) {
     this.mapSize = initialSize;
+    // CSM expects lightDirection pointing FROM light TOWARD scene (-sunDirection)
+    const lightDir = sunDirection.clone().negate().normalize();
 
-    // Natural warm golden-hour sunlight
-    this.light = new THREE.DirectionalLight(0xffdfb0, 2.85);
-    this.light.castShadow = true;
-    this.light.shadow.mapSize.set(initialSize, initialSize);
-    this.light.shadow.camera.near = 10;
-    this.light.shadow.camera.far = 380;
-    this.light.shadow.camera.left = -SHADOW_FRUSTUM_HALF;
-    this.light.shadow.camera.right = SHADOW_FRUSTUM_HALF;
-    this.light.shadow.camera.top = SHADOW_FRUSTUM_HALF;
-    this.light.shadow.camera.bottom = -SHADOW_FRUSTUM_HALF;
-    this.light.shadow.bias = -0.00035;
-    this.light.shadow.normalBias = 0.02;
-    this.light.shadow.radius = 2.6;
+    this.csm = new CSM({
+      maxFar: 220,
+      cascades: 3,
+      mode: 'practical',
+      parent: scene,
+      shadowMapSize: initialSize,
+      lightDirection: lightDir,
+      lightIntensity: 3.1,
+      lightNear: 1,
+      lightFar: 500,
+      lightMargin: 110,
+      shadowBias: -0.00025,
+      camera,
+    });
+    this.csm.fade = true;
 
-    scene.add(this.light);
-    scene.add(this.light.target);
+    for (const light of this.csm.lights) {
+      light.color.setHex(0xffbe78);
+      light.shadow.normalBias = 0.014;
+      light.shadow.radius = 2.2;
+    }
+  }
+
+  /**
+   * Registers a material with CSM while preserving any existing onBeforeCompile hook
+   * (such as the wet-road planar reflection shader).
+   */
+  registerMaterial(mat: THREE.Material): void {
+    if (this.setupMaterials.has(mat)) return;
+    if (
+      !(mat instanceof THREE.MeshStandardMaterial) &&
+      !(mat instanceof THREE.MeshPhysicalMaterial)
+    ) {
+      return;
+    }
+    this.setupMaterials.add(mat);
+
+    const prevCompile = mat.onBeforeCompile;
+    const prevKey = mat.customProgramCacheKey?.bind(mat);
+
+    this.csm.setupMaterial(mat);
+    const csmCompile = mat.onBeforeCompile;
+
+    mat.onBeforeCompile = (shader, renderer) => {
+      csmCompile?.call(mat, shader, renderer);
+      prevCompile?.call(mat, shader, renderer);
+    };
+    if (prevKey) {
+      mat.customProgramCacheKey = () => `${prevKey()}-csm`;
+    }
+    mat.needsUpdate = true;
+  }
+
+  registerScene(root: THREE.Object3D): void {
+    root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh) {
+        const m = obj as THREE.Mesh;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (mat) this.registerMaterial(mat);
+        }
+      }
+    });
   }
 
   setMapSize(size: number): void {
     if (this.mapSize === size) return;
     this.mapSize = size;
-    this.light.shadow.mapSize.set(size, size);
-    if (this.light.shadow.map) {
-      this.light.shadow.map.dispose();
-      this.light.shadow.map = null;
+    this.csm.shadowMapSize = size;
+    for (const light of this.csm.lights) {
+      light.shadow.mapSize.set(size, size);
+      if (light.shadow.map) {
+        light.shadow.map.dispose();
+        light.shadow.map = null;
+      }
     }
+    this.csm.updateFrustums();
   }
 
-  /**
-   * Moves the directional shadow frustum with the player car and snaps to
-   * world texel increments to eliminate shadow-edge crawling/shimmer.
-   */
-  update(playerPos: THREE.Vector3): void {
-    const texelWorldSize = (SHADOW_FRUSTUM_HALF * 2) / this.mapSize;
-    const snapX = Math.round(playerPos.x / texelWorldSize) * texelWorldSize;
-    const snapZ = Math.round(playerPos.z / texelWorldSize) * texelWorldSize;
+  updateFrustums(): void {
+    this.csm.updateFrustums();
+  }
 
-    this.light.target.position.set(snapX, 0, snapZ);
-    this.light.target.updateMatrixWorld();
+  update(): void {
+    this.csm.update();
+  }
 
-    this.light.position.set(
-      snapX + this.sunDir.x * SHADOW_DISTANCE,
-      this.sunDir.y * SHADOW_DISTANCE,
-      snapZ + this.sunDir.z * SHADOW_DISTANCE,
-    );
+  dispose(): void {
+    this.csm.remove();
+    this.csm.dispose();
   }
 }
